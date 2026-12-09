@@ -55,8 +55,11 @@ export function kink({ r, a, k, center, u, v }) {
     v: v.slice(),
     pointAt(t, out) {
       const h = wire.a * Math.sin(wire.lobes * t);
-      const ca = Math.cos(t);
-      const sa = Math.sin(t);
+      const ca = wire.r * Math.cos(t);
+      const sa = wire.r * Math.sin(t);
+      // `r` belongs to the in-plane terms and not to `h`: this wire used to draw a unit circle
+      // however big the caller asked for, which made the bent wand a third of the size of every
+      // other apparatus on the page while its own readout still quoted centimetres.
       for (let d = 0; d < 3; d += 1) {
         out[d] = wire.center[d] + ca * wire.u[d] + sa * wire.v[d] + h * axisOf(wire)[d];
       }

@@ -124,10 +124,10 @@ for (const [kind, label] of WANDS) {
 
 function wandLine(kind) {
   if (kind === 'hoop') {
-    return 'A single hoop has one answer, and it is a flat disc: no shape spanning one circle has less area. The colours are the film draining downwards.';
+    return 'A single hoop has one answer, and it is a flat disc: no shape spanning one circle has less area. It is nearly one colour, too -- on a flat film there is nowhere downhill for the liquid to run, so it drains evenly, and an even film reflects one hue.';
   }
   if (kind === 'kink') {
-    return 'This wire is not flat, so its film cannot be flat either. It still has zero mean curvature everywhere -- that is what minimal means -- and you can see it in the flat shading reads as a saddle.';
+    return 'This wire is not flat, so its film cannot be flat either -- it spans the bend as a saddle. It still has zero mean curvature everywhere, which is what minimal means; the colour is where the saddle has left it thicker.';
   }
   return 'Two rings and a catenoid. Pull the top ring away and watch the gauge: the surface survives to 1.33 radii, and no further.';
 }
