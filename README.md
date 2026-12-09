@@ -5,7 +5,7 @@
 
 A film of soapy water on a wire frame. It relaxes itself to the least area the wire allows, drains under gravity, and is coloured by its own thickness — the colour is an interference measurement, not a texture. Pull the rings apart past 1.33 radii and there is no surface left for it to relax into, so it goes.
 
-![Two rings at gap 1.00, four seconds after a dip: the catenoid fills the frame, the waist drawn in, the film pale where it has drained and gathering silver at the wire below. The mark beside the upper ring is the page's own hint that the ring is the thing to pull.](docs/card.png)
+![Two rings at gap 1.00, four seconds after a dip: the catenoid fills the frame with its waist drawn in to 2.55 cm. The colour is the thickness -- green through the middle near 0.6 µm, violet and magenta over the shoulders where drainage has taken the film thinner, and yellow gathering above the lower wire where the liquid ends up. The mark beside the upper ring is the page's own hint that the ring is the thing to pull.](docs/card.png)
 
 ![The same apparatus in the page around it: the wordmark, then the measured chips — area 53.9 cm², waist 2.55 cm, gap 1.00 of 1.33, thinnest 0.61 µm — and the rail with the three wands, the GAP slider marked with the 1.33 limit, TILT, Dip and Pop](docs/desktop.png)
 
@@ -65,6 +65,8 @@ $ CARD_MODE=tight CARD_POSE=catenoid node tools/capture-card.mjs
 ```
 
 It is a real state of the page -- the same `window.soap.pose` seam the golden checks drive -- with the narration set to `visibility: hidden` so the camera framing is the one a visitor gets. Re-run it after anything that changes the look, or the card keeps an old film.
+
+The second figure on this page is not a separate capture: it is `tests/golden/desktop-twin-held.png`, copied over. The golden layer already proves that frame is what the built page paints at that pose, so the figure cannot drift from the product the way a hand-taken screenshot does.
 
 `index.html` is checked byte-for-byte against a fresh build from `src/`, so a stale generated page is a build failure rather than a preview that quietly shows somebody else's film. The browser layer drives the *built* file and refuses to run if it is stale, because baselines painted from a page nobody ships are worse than no baselines.
 
