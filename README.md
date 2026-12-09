@@ -5,7 +5,9 @@
 
 A film of soapy water on a wire frame. It relaxes itself to the least area the wire allows, drains under gravity, and is coloured by its own thickness — the colour is an interference measurement, not a texture. Pull the rings apart past 1.33 radii and there is no surface left for it to relax into, so it goes.
 
-![The two rings at gap 1.00: a catenoid, its waist 2.55 cm, iridescent where it is thinnest](docs/desktop.png)
+![Two rings at gap 1.00, four seconds after a dip: the catenoid fills the frame, the waist drawn in, the film pale where it has drained and gathering silver at the wire below. The mark beside the upper ring is the page's own hint that the ring is the thing to pull.](docs/card.png)
+
+![The same apparatus in the page around it: the wordmark, then the measured chips — area 53.9 cm², waist 2.55 cm, gap 1.00 of 1.33, thinnest 0.61 µm — and the rail with the three wands, the GAP slider marked with the 1.33 limit, TILT, Dip and Pop](docs/desktop.png)
 
 One self-contained `index.html`, 41 KB, no build step to use it, no network, no storage, no sibling files. It works from `file://` inside a sandboxed frame with an opaque origin.
 
