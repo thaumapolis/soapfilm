@@ -376,10 +376,10 @@ export class Painter {
     // Light the sheet once per vertex, from the normal gathered there.
     //
     // A lobe is only as smooth as the points it is evaluated at. Measured per facet, the sheen's
-    // edge falls along mesh lines and nothing done afterwards can un-step it: the bottom of a
-    // hoop, where the film flares into the wire, lit a hard-edged mint patch exactly one set of
-    // facets wide, and its boundary traced the triangulation. Per vertex, the edge lands wherever
-    // the fill interpolates it, which is a curve.
+    // edge falls along mesh lines and nothing done afterwards can un-step it; per vertex, the edge
+    // lands wherever the fill interpolates it, which is a curve. What does have its boundary on
+    // the triangulation is a facet painted twice, which is what the sort at the bottom of this
+    // function went wrong about.
     for (let i = 0; i < f.n; i += 1) {
       const o = i * 3;
       let nx = this.#vnorm[o];
@@ -415,9 +415,12 @@ export class Painter {
       const cosInc = Math.max(0, nx * ex + ny * ey + nz * ez);
       const lit = 0.30 + 0.90 * Math.abs(nx * KEY[0] + ny * KEY[1] + nz * KEY[2]);
       // What a sheet reflects before any interference is counted: a bare dielectric returns a few
-      // per cent, rising towards a mirror at a grazing angle. The first version of this term was
-      // four times too generous, which pooled white along the bottom of a hoop where the liquid
-      // collects -- a real Plateau border is silvery, not clipped.
+      // per cent, rising towards a mirror at a grazing angle. Small on purpose -- a film you can
+      // see through is not a mirror -- and the reason it stays at 0.09 is the picture rather than
+      // the arithmetic. It is worth saying so plainly because this term was blamed for
+      // the bright band along the bottom of a hoop: taking the coefficient from 0.09 to 0.04 moves
+      // no channel of that frame by more than 4 of 255, and the band was the double paint the sort
+      // below explains.
       const body = 0.02 + 0.09 * (1 - cosInc);
       const hx = KEY[0] + ex;
       const hy = KEY[1] + ey;
@@ -489,13 +492,19 @@ export class Painter {
     }
 
     const depth = this.#depth;
-    const order = this.#order;
+    // The live prefix of the order buffer, not the buffer. Both arrays are kept when a wand
+    // changes, and a hoop has fewer facets than the pulled pair it replaces, so the tail still
+    // holds the previous permutation: sorting and walking it drew some facets a second time, and
+    // a sheet painted twice over itself is twice as opaque -- 180 of them at the twin-to-hoop
+    // switch, which is what pooled bright mint with the mesh's teeth along its edge along the
+    // bottom of every hoop. `t >= nT` did not catch that: a stale slot holds a facet index of the
+    // *old* count, and most of those are perfectly legal indices now.
+    const order = this.#order.subarray(0, nT);
     order.sort((x, y) => depth[y] - depth[x]);
     const fx = this.#fillXY;
     const fl = this.#fillLin;
-    for (let k = 0; k < order.length; k += 1) {
+    for (let k = 0; k < nT; k += 1) {
       const t = order[k];
-      if (t >= nT) continue;
       const a = f.tris[3 * t];
       const b = f.tris[3 * t + 1];
       const c = f.tris[3 * t + 2];
@@ -563,10 +572,9 @@ export class Painter {
     out[o + 1] = g;
     out[o + 2] = b;
     // Saturating, not clamped. A clamp has a threshold, and a threshold across a field that
-    // varies a little facet to facet is a visible edge: the mint pool at the bottom of a hoop,
-    // where the bare-dielectric body term climbs towards the rim, used to stop in a straight
-    // line one cell up from the wire with the lattice printed along its boundary. This has the
-    // same slope at zero and the same ceiling, and no boundary anywhere to be seen.
+    // varies a little facet to facet is a visible edge -- a straight line with the lattice printed
+    // along its boundary. This has the same slope at zero and the same ceiling as the clamp it
+    // replaced, and no boundary anywhere to be seen.
     out[o + 3] = FILM_GAIN * (1 - Math.exp(-(1.65 * (0.2126 * r + 0.7152 * g + 0.0722 * b) + offset)));
   }
 
