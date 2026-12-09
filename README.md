@@ -1,5 +1,5 @@
 # Soap
-<!-- Front page image: docs/desktop.png -->
+<!-- Front page image: docs/card.png -->
 
 **[▶ Open it live](https://thaumapolis.github.io/soapfilm/)** · [![check](https://github.com/thaumapolis/soapfilm/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/thaumapolis/soapfilm/actions/workflows/check.yml)
 
@@ -39,7 +39,7 @@ Honest limitations, stated rather than smoothed over:
 
 - **The hoop drains evenly.** Its polar lattice cannot carry liquid down through the disc's flanks — measured 0.70 0.70 0.71 0.70 0.70 0.71 µm top to bottom after five seconds — so it shows concentric fringes from the viewing angle rather than the top-thin, bottom-thick gradient the two-rings wand shows (0.26 → 0.64 → 0.19 µm along the waist). Fixing it means replacing the disc's polar mesh with a Cartesian-clipped one.
 - **Bands are as fine as the mesh.** The colour field is one thickness per triangle — 72 cells around a 3 cm hoop — and the interference is integrated over each triangle's own area, at sixteen points inside it, before it is painted through a half-resolution soft blit. Where two bands would sit inside one cell you get their average: that is honest, and it is a resolution limit, not a simulation of a film finer than this. What the integration buys is that a band boundary crossing a cell reads as a partial band, not as a triangle of the wrong colour.
-- **The bent wire pinches itself, and dies young.** Its disc lattice folds about sixteen facets down to a millionth of the median area within half a second; drainage then pours liquid into the pinch, because a facet's thickness is its liquid divided by its area and that area is going to nothing. The patch goes black and the film lets go at **3.4 s**, so `docs/desktop-saddle.png` and the saddle baseline are posed one second in — five seconds would record a death instead of the saddle. The fix is the disc's lattice, not the drainage law: a Cartesian grid clipped to the wire has no apex to fold at, which is also what the hoop needs before it can drain unevenly.
+- **The bent wire pinches itself, and dies young.** Its disc lattice folds about sixteen facets down to a millionth of the median area within half a second; drainage then pours liquid into the pinch, because a facet's thickness is its liquid divided by its area and that area is going to nothing. The patch goes black and the film lets go at **3.4 s**, so `tests/golden/desktop-saddle.png` and the saddle baseline are posed one second in — five seconds would record a death instead of the saddle. The fix is the disc's lattice, not the drainage law: a Cartesian grid clipped to the wire has no apex to fold at, which is also what the hoop needs before it can drain unevenly.
 - **Three wavelengths, composited in sRGB.** The hues are indicative, not colour-managed.
 - **The collecting border is a colour change, not a resolved channel.** Liquid does gather at the wire and the film pales to silver there, but a real Plateau border is a millimetre-scale rivulet running round the frame and this is a band one cell wide.
 
@@ -55,6 +55,14 @@ $ node tools/build.mjs         # regenerates index.html from src/
 $ bash tools/check.sh          # suites + generated-page freshness, no browser
 $ bash tools/check.sh --browser # also drives the built page and its ten golden frames
 ```
+
+The front page of the organisation's showcase takes `docs/card.png`. It is painted by `tools/capture-card.mjs`, deliberately and by hand, the same way the goldens are recorded:
+
+```console
+$ CARD_MODE=tight CARD_POSE=catenoid node tools/capture-card.mjs
+```
+
+It is a real state of the page -- the same `window.soap.pose` seam the golden checks drive -- with the narration set to `visibility: hidden` so the camera framing is the one a visitor gets. Re-run it after anything that changes the look, or the card keeps an old film.
 
 `index.html` is checked byte-for-byte against a fresh build from `src/`, so a stale generated page is a build failure rather than a preview that quietly shows somebody else's film. The browser layer drives the *built* file and refuses to run if it is stale, because baselines painted from a page nobody ships are worse than no baselines.
 
