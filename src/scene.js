@@ -1,0 +1,212 @@
+/**
+ * The bench: one wire frame, the film spanning it, and the dials the page turns.
+ *
+ * The solver in `film.js` knows nothing about what it is solving. This file decides what
+ * exists: which frame is clipped in the stand, how far apart its rings are, how fast the
+ * film drains, and when the surface has stopped existing.
+ *
+ * Units: centimetres for the apparatus, micrometres for the film's thickness. A wand hoop
+ * is 3 cm across and a drained film is about a micrometre thick, which is the same ratio
+ * the objects have, so the numbers in the readout are the numbers a physicist would write.
+ */
+import { Film } from './film.js';
+import { hoopRig, twinRingsRig, kinkRig, SEGMENTS } from './rigs.js';
+
+/**
+ * Two equal rings lose the catenoid at a separation of 1.3254 radii -- the classical
+ * number, quoted here only so the page can show where the cliff is. Nothing in the solver
+ * reads it: the film falls because the relaxation cannot find a surface, and the test for
+ * `catenoid.test.mjs` measures where that actually happens.
+ */
+export const CATENOID_LIMIT = 1.3254;
+
+/** Film thickness a real soap film thins to before it lets go, in micrometres. */
+export const BLACK_FILM = 0.03;
+
+/**
+ * Fraction of the frame that has to be at or below the black-film thickness before the film
+ * goes. A smaller thinning is a common black film, and those are metastable: they sit on the
+ * wire visibly dark and do not break. A patch has to grow -- a few millimetres across on a
+ * frame a few centimetres wide -- before a crack can run outward from it.
+ */
+export const BLACK_PATCH = 0.005;
+
+/**
+ * Drainage constant, in 1/(um^2 s): the lumped gravity and viscosity of a hanging film.
+ *
+ * Chosen by measurement. Faster and the top of a hoop dries out in seconds; slower and the
+ * profile stops separating from bottom to top at all. At 8e-4 a twin film five minutes in
+ * measures 4.9 um at the collecting border against 1.2 um at the top, which is the gradient
+ * the colour is read from.
+ */
+const DRAIN_RATE = 0.004;
+
+/**
+ * Um/s of film the air takes. This is the clock: drainage arrests itself as the film thins,
+ * so on drainage alone a film never reaches the black-film limit and never breaks. See
+ * `evaporate` in `film.js` for the measurement that says so.
+ */
+const EVAP_RATE = 0.01;
+
+/** Thickness of a film straight out of the dish, in micrometres. */
+const DIP_THICKNESS = 1.2;
+
+/** Flow substeps per simulated frame. More substeps reach equilibrium sooner per second. */
+const FLOW_SUBSTEPS = 6;
+
+/** Neck radius, as a fraction of the ring radius, at which the surface is declared gone. */
+const NECK_FRACTURE = 0.08;
+
+/** How many lattice cells across the widest dimension. Angular crispness is a cell count,
+ *  not a bitmap size, so this is the dial that decides how sharp a film looks. */
+const RING_CELLS = 72;
+
+export class Scene {
+  constructor(kind = 'twin') {
+    this.kind = 'none';
+    this.time = 0;
+    this.pop = null;
+    this.setPreset(kind);
+  }
+
+  /** Rings along the span, matched to the hoop's own cell size so triangles stay close to
+   *  equilateral. An 8:1 lattice does not solve mean curvature flow: each column of
+   *  vertices then barely talks to its neighbours, and the answer stops being a surface. */
+  static lattice(gap, r = hoopRadius()) {
+    const cell = (2 * Math.PI * r) / RING_CELLS;
+    return { segments: RING_CELLS, rings: Math.max(4, Math.round(gap / cell) + 1), cell };
+  }
+
+  setPreset(kind) {
+    this.kind = kind;
+    this.gap = 2.9;
+    this.tilt = 0;
+    this.rebuild();
+  }
+
+  /** Rebuild the wires and re-clip a fresh film: what dipping a wand into the dish does. */
+  /** @param wet thickness in micrometres after dipping: a wand comes out silvery-blue. */
+  rebuild({ wet = DIP_THICKNESS } = {}) {
+    const r = hoopRadius();
+    const { segments, rings } = Scene.lattice(this.gap, r);
+    const rig = this.kind === 'hoop'
+      ? hoopRig({ r, rings: Math.max(6, Math.round(r / ((2 * Math.PI * r) / segments))), segments })
+      : this.kind === 'kink'
+        ? kinkRig({ r, a: 0.85, lobes: 2, rings, segments })
+        : twinRingsRig({ r, gap: this.gap, tilt: this.tilt, rings, segments });
+    this.rig = rig;
+    this.film = new Film({ topology: rig.topology, wires: rig.wires, seed: rig.seed, thickness: wet });
+    this.pop = null;
+  }
+
+  /** @param ratio separation over ring radius, clamped to where the toy is worth playing. */
+  setGapRatio(ratio) {
+    const r = hoopRadius();
+    this.gap = Math.min(1.55, Math.max(0.55, ratio)) * r;
+    if (this.rig.wires.length > 1) {
+      const [a, b] = this.rig.wires;
+      a.center[2] = -this.gap / 2;
+      b.center[2] = +this.gap / 2;
+    }
+    this.film.attachPins();
+  }
+
+  /**
+   * Lean the top hoop over, about the axis through its centre that is parallel to the world
+   * x. This is the control that has an effect: two equal coaxial hoops are a boundary set
+   * that rotation cannot change -- `catenoid.test.mjs` asserts that the roll leaves the area
+   * untouched to the last bit -- whereas leaning one of them gives the film a genuinely
+   * different boundary to span, and it answers with a different surface.
+   */
+  setTilt(rad) {
+    this.tilt = rad;
+    const top = this.rig.wires[1];
+    if (top === undefined) return;
+    top.u = [1, 0, 0];
+    top.v = [0, Math.cos(rad), Math.sin(rad)];
+    this.film.attachPins();
+  }
+
+  /** Shift the whole frame: the drag that moves the wand rather than the camera. */
+  translate(dz) {
+    for (const w of this.rig.wires) {
+      if (w.center !== undefined) w.center[2] += dz;
+    }
+    this.film.attachPins();
+  }
+
+  step(dt) {
+    this.time += dt;
+    if (this.pop !== null) this.pop.t += dt;
+    if (!this.film.alive) return;
+    this.film.step(FLOW_SUBSTEPS);
+    this.film.drain(dt, DRAIN_RATE);
+    this.film.evaporate(dt, EVAP_RATE);
+    if (this.film.dryArea(BLACK_FILM) > BLACK_PATCH) {
+      this.rupture('drained');
+      return;
+    }
+    if (this.kind === 'twin' && this.film.neckRadius([0, 0]) < NECK_FRACTURE * hoopRadius()) {
+      // The neck is the measurement. Once the relaxation drives it in towards the axis
+      // there is no equilibrium surface left to relax *to*, which is the actual reason a
+      // wide pair of rings holds nothing. Measured on the shipped lattice the break lands
+      // at a separation of 1.35 radii against the classical 1.3254; the gap between those
+      // is critical slowing down near the loss of existence, and `catenoid.test.mjs`
+      // prints both numbers rather than hiding the difference.
+      this.rupture('no surface');
+    }
+  }
+
+  rupture(why) {
+    this.film.alive = false;
+    const at = [0, 0, 0];
+    const spot = why === 'no surface'
+      ? this.film.neckPoint(this.rig.axis, at)
+      : this.film.thinnestCentroid(at);
+    this.pop = { why, t: 0, reported: false, at: spot === null ? [0, 0, 0] : at.slice() };
+  }
+
+  /** Re-wet: the film that is there gets its liquid back, the film that went comes back. */
+  dip(wet = DIP_THICKNESS) {
+    if (!this.film.alive) {
+      this.rebuild({ wet });
+      return;
+    }
+    this.film.thickness.fill(wet);
+    this.film.drained = 0;
+  }
+
+  /** What the readout chips quote. Every entry is a measurement of the current surface. */
+  metrics() {
+    const f = this.film;
+    const area = f.area();
+    const r = hoopRadius();
+    const ratio = this.kind === 'twin' ? this.gap / r : null;
+    return {
+      alive: f.alive,
+      area,
+      // A 3 cm hoop is 0.03 m; the numbers stay in the units the objects are sold in.
+      thick: maxOf(f.thickness),
+      thin: f.minThickness(),
+      curvature: f.curvatureRms(),
+      // The neck, or null where there is no neck to speak of: a disc has no waist.
+      waist: ratio === null ? null : f.neckRadius(this.rig.axis),
+      gapRatio: ratio,
+      limit: ratio === null ? null : CATENOID_LIMIT,
+      radius: r,
+      drained: f.drained,
+    };
+  }
+}
+
+/** Largest value in a typed array, without spreading it across an argument list. */
+function maxOf(a) {
+  let m = -Infinity;
+  for (let i = 0; i < a.length; i += 1) if (a[i] > m) m = a[i];
+  return m;
+}
+
+/** The one apparatus dimension the whole scene is built around: a 3 cm hoop. */
+export function hoopRadius() {
+  return 3;
+}

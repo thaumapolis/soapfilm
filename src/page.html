@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Soap &mdash; a film on a wire, computed as surface tension computes it</title>
+<meta name="description" content="Stretch a film of soapy water on a wire frame and pull it apart. The colour is a measurement of thickness, and the point where it lets go is a classical number.">
+<style>
+:root {
+  --ink: #eef4f8;
+  --ink-dim: #a9bccb;
+  --ink-dimmer: #7b8fa0;
+  --bg: #070a10;
+  --panel: rgba(14, 21, 30, 0.86);
+  --hair: rgba(150, 185, 210, 0.20);
+  --film: #86d7e8;
+  --film-2: #d9a7f0;
+  --warn: #f0a35e;
+  --r: 12px;
+  /* DejaVu Sans is named first because the fontconfig used by this project's checks offers
+     exactly one family set, and an unknown family is answered with whatever that set has. */
+  --sans: "DejaVu Sans", "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "DejaVu Sans Mono", "Noto Sans Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); }
+body { overscroll-behavior: none; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+#brand {
+  position: fixed; left: 18px; top: 14px; z-index: 3; pointer-events: none;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.8);
+}
+#brand h1 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: 0.10em; text-transform: uppercase; }
+#brand p { margin: 3px 0 0; font-size: 13px; color: var(--ink-dim); max-width: 34ch; }
+
+#chips { position: fixed; left: 18px; bottom: 122px; z-index: 3; display: flex; gap: 7px; flex-wrap: wrap; max-width: min(92vw, 620px); }
+.chip {
+  font-family: var(--mono); font-size: 12.5px; line-height: 1;
+  padding: 7px 10px; border-radius: 999px; border: 1px solid var(--hair);
+  background: rgba(10, 16, 23, 0.62); color: var(--ink-dim); white-space: nowrap;
+}
+.chip b { color: var(--ink); font-weight: 500; }
+.chip.alert { border-color: rgba(240, 163, 94, 0.55); color: var(--warn); }
+
+#note {
+  position: fixed; left: 50%; transform: translateX(-50%); top: 16px; z-index: 4;
+  max-width: min(92vw, 560px); padding: 11px 15px; border-radius: var(--r);
+  background: var(--panel); border: 1px solid var(--hair); color: var(--ink);
+  font-size: 14px; line-height: 1.45; display: none; backdrop-filter: blur(7px);
+}
+#note b { color: var(--film); }
+#note.show { display: block; }
+
+#card {
+  position: fixed; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(560px, 92vw); padding: 20px 22px 18px; border-radius: 16px;
+  background: rgba(11, 17, 25, 0.93); border: 1px solid var(--hair);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.7); backdrop-filter: blur(9px);
+}
+#card h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: 0.02em; }
+#card .lead { margin: 0 0 14px; font-size: 14px; color: var(--ink-dim); line-height: 1.5; }
+#card dl { margin: 0; display: grid; grid-template-columns: 46px 1fr; gap: 9px 12px; }
+#card dt { font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.09em; color: var(--film); text-transform: uppercase; padding-top: 3px; }
+#card dd { margin: 0; font-size: 14.5px; line-height: 1.5; }
+#card dd em { color: var(--ink-dim); font-style: normal; }
+#card button {
+  margin-top: 16px; width: 100%; padding: 13px 16px; font: inherit; font-size: 15px; font-weight: 600;
+  color: #06121a; background: linear-gradient(180deg, #a7e3f0, #6fc4da); border: 0; border-radius: 10px; cursor: pointer;
+}
+#card button:active { transform: translateY(1px); }
+
+#rail {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(5, 8, 13, 0), rgba(6, 9, 15, 0.92) 38%, rgba(4, 7, 11, 0.97));
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px;
+}
+.grp { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.grp > span.k { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink-dimmer); }
+.seg { display: flex; gap: 4px; }
+.seg button, .act button {
+  font: inherit; font-size: 14px; color: var(--ink); cursor: pointer;
+  padding: 10px 13px; min-height: 42px; border-radius: 10px;
+  background: rgba(18, 27, 38, 0.9); border: 1px solid var(--hair);
+}
+.seg button[aria-pressed="true"] { background: rgba(134, 215, 232, 0.17); border-color: rgba(134, 215, 232, 0.6); color: #dff4fa; }
+.act button { min-width: 74px; }
+.gauge { position: relative; width: min(46vw, 300px); min-width: 150px; }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: transparent; margin: 0; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 7px; border-radius: 4px;
+  background: linear-gradient(90deg, rgba(134, 215, 232, 0.75) 0 78%, rgba(240, 163, 94, 0.55) 78% 100%);
+}
+input[type="range"]::-moz-range-track {
+  height: 7px; border-radius: 4px;
+  background: linear-gradient(90deg, rgba(134, 215, 232, 0.75) 0 78%, rgba(240, 163, 94, 0.55) 78% 100%);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 26px; height: 26px; margin-top: -10px;
+  border-radius: 50%; background: #eef7fb; border: 2px solid #6fc4da; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 24px; height: 24px; border-radius: 50%; background: #eef7fb; border: 2px solid #6fc4da;
+}
+.tick { position: absolute; left: 78%; top: 21px; width: 1px; height: 9px; background: var(--warn); }
+.tick i {
+  position: absolute; left: 5px; top: -3px; font-family: var(--mono); font-size: 10.5px;
+  color: var(--warn); white-space: nowrap; font-style: normal;
+}
+.readout { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+@media (max-height: 560px) {
+  #brand { top: 10px; }
+  #brand h1 { font-size: 17px; }
+  #brand p { display: none; }
+  #chips { bottom: 96px; }
+  #card { width: min(720px, 94vw); padding: 15px 18px; }
+  #card h2 { font-size: 17px; }
+  #card .lead { display: none; }
+  #card dl { grid-template-columns: 40px 1fr; gap: 6px 10px; }
+  #card dd { font-size: 13.5px; }
+  #card button { margin-top: 10px; padding: 10px 14px; }
+  .gauge { width: min(38vw, 240px); }
+}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<header id="brand">
+  <h1>Soap</h1>
+  <p>A film on a wire, relaxed one step at a time towards the least area it can have.</p>
+</header>
+
+<div id="chips" aria-live="polite">
+  <span class="chip" id="chip-area">area <b>&mdash;</b></span>
+  <span class="chip" id="chip-waist">waist <b>&mdash;</b></span>
+  <span class="chip" id="chip-thin">thinnest <b>&mdash;</b></span>
+</div>
+
+<p id="note" role="status"></p>
+
+<section id="card" aria-labelledby="card-title">
+  <h2 id="card-title">A film, and the number that ends it</h2>
+  <p class="lead">Everything here is computed from one rule: surface tension pulls the film towards the least area that still meets the wire.</p>
+  <dl>
+    <dt>see</dt>
+    <dd>The colour is the thickness. Light off the far side of the film interferes with light off the near side, so a micrometre of film is a colour. Bands are where it has drained.</dd>
+    <dt>do</dt>
+    <dd>Drag anywhere to walk round the frame. <em>Drag the top ring</em> to pull the film apart. <em>Tilt</em> leans the top hoop over. <em>Tap the film</em> to break it. <em>Dip</em> re-wets it.</dd>
+    <dt>why</dt>
+    <dd>Two rings can hold a catenoid up to <b>1.33</b> radii apart &mdash; not a rule made up here, but the point past which no minimal surface exists. The gauge shows where that is.</dd>
+  </dl>
+  <button id="start" type="button">Start pulling it apart</button>
+</section>
+
+<footer id="rail">
+  <div class="grp">
+    <span class="k">wand</span>
+    <div class="seg" id="wands"></div>
+  </div>
+  <div class="grp" id="gapgrp">
+    <span class="k">gap <span class="readout" id="gap-value"></span> ring</span>
+    <div class="gauge">
+      <input id="gap" type="range" min="0.55" max="1.55" step="0.005" value="1.0" aria-label="Separation of the two rings, in ring radii">
+      <span class="tick"><i>1.33 &mdash; no surface exists past here</i></span>
+    </div>
+  </div>
+  <div class="grp" id="tiltgrp">
+    <span class="k">tilt <span class="readout" id="tilt-value"></span></span>
+    <div class="gauge">
+      <input id="tilt" type="range" min="0" max="55" step="1" value="0" aria-label="Tilt of the top ring, in degrees">
+    </div>
+  </div>
+  <div class="grp">
+    <span class="k">&nbsp;</span>
+    <div class="act seg">
+      <button id="dip" type="button">Dip</button>
+      <button id="pop" type="button">Pop</button>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
