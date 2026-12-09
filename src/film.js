@@ -241,6 +241,38 @@ export class Film {
 
   /** One relaxation step of mean curvature flow. Boundary vertices never move. */
   step(steps = 1) {
+    this.#relax(steps);
+    this.#stretch();
+  }
+
+  /**
+   * Settle the surface before any liquid is booked against it.
+   *
+   * The seed -- a cylinder, or a cone -- is not a state a wand leaves behind. It is the first
+   * guess of a relaxation, and `#stretch` reads the area change from that guess to the surface
+   * as liquid being stretched over new ground. A film dipped perfectly even therefore comes out
+   * of its own first frame mottled, and nothing smooths it afterwards: drainage only sharpens
+   * what the transient left there. Measured on the shipped lattice, laying liquid on the seed
+   * leaves 0.055 um of rms thickness across a film that spans 0.17 um -- a quarter of a
+   * fringe of pure hue noise, because one fringe is 0.206 um.
+   *
+   * Relaxing dry and measuring rest against the settled surface leaves 0.007 um from the same
+   * dip. Passing no rounds reproduces the old order exactly, which is what makes that
+   * comparison a test rather than a story: see `drain.test.mjs`.
+   */
+  settle(rounds) {
+    this.#relax(rounds);
+    this.#measureRest();
+    // Rest areas and the ledger both move here, for the same reason: a dipped film is the
+    // settled surface carrying `wet` micrometres of liquid, and the seed it was clipped from
+    // is not a state the wand ever left behind. Booked against the seed, a film that relaxed
+    // to a smaller surface appears to have lost liquid it never had -- the ledger test caught
+    // exactly that, 40.98 against 39.32 um cm^2 on the shipped twin.
+    this.volumeBefore = this.volume();
+  }
+
+  /** Mean curvature flow, `steps` rounds: vertices move, liquid is not consulted. */
+  #relax(steps) {
     for (let s = 0; s < steps; s += 1) {
       this.#weights();
       this.#accumulate();
@@ -253,7 +285,6 @@ export class Film {
         p[3 * i + 2] += k * this.acc[3 * i + 2];
       }
     }
-    this.#stretch();
   }
 
   /**

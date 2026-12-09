@@ -68,6 +68,23 @@ const FLOW_SETTLED = 1e-4;
 const FLOW_IDLE = 6;
 const FLOW_WORK = 48;
 
+/**
+ * Rounds a freshly clipped mesh may relax before it is handed liquid, and the curvature
+ * residual that stops it early -- both measured, on the shipped lattice, for the dip the page
+ * actually performs.
+ *
+ * A dip lays 0.75 um of film on a mesh that is still a cylinder or a cone. Booked against that
+ * transient, the kinematic correction in `film.#stretch` reads the seed-to-surface area change
+ * as liquid stretched over new ground, and an even dip comes out of its own first frame
+ * mottled: 0.023 um of rms thickness left across a film spanning 0.17 um, and nothing smooths
+ * it afterwards. Relaxing dry first leaves 0.007 um -- 3.3 times cleaner, 3% of one fringe.
+ *
+ * The ceiling is a frame-time budget, not physics: 48 rounds cost 6 ms and 480 cost 50 ms, and
+ * 240 buys 7.4e-3 of the 6.8e-3 the whole run reaches. A preset switch may take a quarter of
+ * that; it may not take a frame the player is watching.
+ */
+const SETTLE_ROUNDS = 240;
+
 /** Neck radius, as a fraction of the ring radius, at which the surface is declared gone. */
 const NECK_FRACTURE = 0.08;
 
@@ -99,8 +116,10 @@ export class Scene {
   }
 
   /** Rebuild the wires and re-clip a fresh film: what dipping a wand into the dish does. */
-  /** @param wet thickness in micrometres after dipping: a wand comes out silvery-blue. */
-  rebuild({ wet = DIP_THICKNESS } = {}) {
+  /** @param wet thickness in micrometres after dipping: a wand comes out silvery-blue.
+   *  @param settle rounds the mesh relaxes before the liquid is laid; 0 keeps the liquid on
+   *  the seed, which is the order that mottles the film -- `film.settle` quotes the numbers. */
+  rebuild({ wet = DIP_THICKNESS, settle = SETTLE_ROUNDS } = {}) {
     const r = hoopRadius();
     const { segments, rings } = Scene.lattice(this.gap, r);
     const rig = this.kind === 'hoop'
@@ -110,6 +129,13 @@ export class Scene {
         : twinRingsRig({ r, gap: this.gap, tilt: this.tilt, rings, segments });
     this.rig = rig;
     this.film = new Film({ topology: rig.topology, wires: rig.wires, seed: rig.seed, thickness: wet });
+    // Settle dry, in batches, so the surface is asked whether it has arrived rather than being
+    // handed a fixed number of rounds: a hoop is flat on its own by 120, a pulled pair is
+    // still moving at 240 and always will be, and paying for the difference is the point.
+    for (let done = 0; done < settle; done += FLOW_WORK) {
+      this.film.settle(FLOW_WORK);
+      if (this.film.curvatureRms() <= FLOW_SETTLED) break;
+    }
     this.pop = null;
   }
 

@@ -67,6 +67,30 @@ function play(scene, seconds) {
   }
 }
 
+/** Cell-scale mottle: how far a triangle sits from the mean of the triangles meeting at its own
+ *  corners. A smooth drainage profile scores nothing here; a mesh-patterned film scores loudly,
+ *  and a viewer sees it as the lattice showing through the colour. */
+function mottle(scene) {
+  const f = scene.film;
+  const sum = new Float64Array(f.n);
+  const count = new Float64Array(f.n);
+  for (let t = 0; t < f.triCount; t += 1) {
+    for (let k = 0; k < 3; k += 1) {
+      const i = f.tris[3 * t + k];
+      sum[i] += f.thickness[t];
+      count[i] += 1;
+    }
+  }
+  let ss = 0;
+  for (let t = 0; t < f.triCount; t += 1) {
+    let mean = 0;
+    for (let k = 0; k < 3; k += 1) mean += sum[f.tris[3 * t + k]] / count[f.tris[3 * t + k]];
+    const d = f.thickness[t] - mean / 3;
+    ss += d * d;
+  }
+  return Math.sqrt(ss / f.triCount);
+}
+
 console.log('a hanging film ends up thicker at the bottom than at the top');
 {
   // The twin, not the hoop: `hoopRig`'s polar lattice cannot carry drainage down through the
@@ -87,6 +111,29 @@ console.log('a hanging film ends up thicker at the bottom than at the top');
     `${earlyRatio.toFixed(2)} at 30 s -> ${lateRatio.toFixed(2)} at 60 s`);
   ok('and the film is still there to be looked at', scene.film.alive,
     `at ${scene.time.toFixed(0)} s`);
+}
+
+console.log('\na film comes out of the dish even, and not mottled by its own first frame');
+{
+  // One fringe of green light across a film of n = 1.33: 550 nm over 2n, so 0.207 um. A dip
+  // lays 0.75 um, and the colour a player sees is that span read against this number -- mottle
+  // at a few per cent of a fringe is a sheet, mottle at a quarter of one is a mosaic.
+  const FRINGE = 0.207;
+  const relaxed = new Scene('twin');
+  const onSeed = new Scene('twin');
+  onSeed.rebuild({ settle: 0 });
+  play(relaxed, 1);
+  play(onSeed, 1);
+  const even = mottle(relaxed);
+  const mottled = mottle(onSeed);
+  ok('one second after the dip the film is even to a few per cent of a fringe',
+    even < FRINGE * 0.03, `rms ${even.toExponential(2)} um against a ${FRINGE} um fringe`);
+  ok('and the dry settle is what buys it, not the transport', even * 1.4 < mottled,
+    `${even.toExponential(2)} relaxed against ${mottled.toExponential(2)} laid on the seed`);
+  // What the settle must not do is spend liquid: relaxing to a smaller surface is not losing a
+  // film. That is the ledger block's business, and it is the block that failed first -- it
+  // quoted 40.98 against 39.32 um cm^2 until `settle` moved the ledger's starting point onto
+  // the settled surface, where the dipped film actually is.
 }
 
 console.log('\nnothing is made, nothing is lost');
