@@ -1,0 +1,35 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned, as everywhere in this organisation: an unpinned action is an unreviewed
+      # supply-chain dependency that changes under CI.
+      - uses: cachix/install-nix-action@v31.11.3
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The same entrypoint local development runs, so "works locally" and "CI is green" are one
+      # statement rather than two similar ones. `--browser` is not optional here: the layer that
+      # proves the page paints is the one that must never be able to skip, and it is what holds
+      # the committed index.html, the framing and the ten golden frames to the source.
+      - name: Run the acceptance checklist
+        run: nix develop --command bash tools/check.sh --browser
+
+      - name: Record the toolchain actually used
+        if: always()
+        run: |
+          echo "nixpkgs: $(nix flake metadata --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["inputs"]["nixpkgs"]["locked"]["rev"])')"
+          echo "lock:    $(sha256sum flake.lock | cut -c1-12)"
