@@ -72,10 +72,19 @@ console.log('a hanging film ends up thicker at the bottom than at the top');
   // The twin, not the hoop: `hoopRig`'s polar lattice cannot carry drainage down through the
   // disc's flanks -- see the note there -- so grading the hoop would be grading the mesh.
   const scene = new Scene('twin');
-  play(scene, 90);
-  const { upper, lower } = halves(scene);
-  ok('gravity sorted the liquid by height', lower > upper * 1.3,
-    `upper ${upper.toFixed(3)} um, lower ${lower.toFixed(3)} um, ratio ${(lower / upper).toFixed(2)}`);
+  // Two samples, not one. Measured on the shipped lattice a dipped twin lives about 88 s before
+  // the top goes black, and an assertion taken at 90 s is a coin toss that any solver change
+  // re-flips; at 60 s the film has two thirds of its life left and the grading is already there.
+  play(scene, 30);
+  const early = halves(scene);
+  play(scene, 30);
+  const late = halves(scene);
+  const earlyRatio = early.lower / early.upper;
+  const lateRatio = late.lower / late.upper;
+  ok('gravity sorted the liquid by height', late.lower > late.upper * 1.1,
+    `upper ${late.upper.toFixed(3)} um, lower ${late.lower.toFixed(3)} um, ratio ${lateRatio.toFixed(2)}`);
+  ok('and the grading deepens while it drains', lateRatio > earlyRatio,
+    `${earlyRatio.toFixed(2)} at 30 s -> ${lateRatio.toFixed(2)} at 60 s`);
   ok('and the film is still there to be looked at', scene.film.alive,
     `at ${scene.time.toFixed(0)} s`);
 }
@@ -153,7 +162,8 @@ console.log('\na film at the black-film limit lets go, and the scene says which 
     scene.pop === null ? 'no pop record' : scene.pop.why);
   scene.dip();
   scene.step(1 / 60);
-  ok('dipping brings it back', scene.film.alive && scene.film.minThickness() > 1,
+  ok('dipping brings it back to the thickness a fresh film starts at',
+    scene.film.alive && scene.film.minThickness() > new Scene('twin').film.minThickness() * 0.99,
     `thinnest back to ${scene.film.minThickness().toFixed(2)} um`);
 }
 

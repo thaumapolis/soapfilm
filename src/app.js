@@ -7,7 +7,7 @@
  * the ring is under your finger rather than following a slider that happens to be linked.
  * Tapping the film breaks it, because tapping a film is what you want to do.
  */
-import { Scene, hoopRadius, CATENOID_LIMIT } from './scene.js';
+import { Scene, hoopRadius, CATENOID_LIMIT, DIP_THICKNESS } from './scene.js';
 import { Painter } from './render.js';
 
 const canvas = document.getElementById('view');
@@ -35,14 +35,24 @@ const ui = {
   },
 };
 
-/** Height of the brand block, which floats over the canvas: one title line and one line. */
-const BRAND_H = 84;
 const railEl = document.getElementById('rail');
+const brandEl = document.getElementById('brand');
 
-/** The vertical space the apparatus may occupy: the viewport minus the brand and the rail. */
+/**
+ * The band the apparatus is allowed to occupy, in the same CSS pixels a visitor measures: between
+ * the wordmark that floats over the canvas and the rail at the bottom. Both are measured, not
+ * modelled -- the first fit used the brand's design height and the rail's height, and on a phone
+ * held sideways the difference was nine pixels of hoop behind the buttons.
+ */
+function band() {
+  const top = brandEl.getBoundingClientRect().bottom;
+  const bottom = railEl.getBoundingClientRect().top;
+  return { top, bottom, height: Math.max(120, bottom - top) };
+}
+
+/** The vertical space the apparatus may occupy. */
 function availableHeight() {
-  const rail = railEl.getBoundingClientRect().height;
-  return Math.max(120, window.innerHeight - rail - BRAND_H);
+  return band().height;
 }
 
 /**
@@ -51,12 +61,29 @@ function availableHeight() {
  * aspect ratio and one fixed camera distance would clip one of them.
  */
 function fitDistance() {
-  const r = hoopRadius();
-  const size = scene.kind === 'twin' ? 2 * r + scene.gap : 2.15 * r;
-  const scale = (window.innerHeight * 0.5) / Math.tan(view.fov * 0.5);
-  const byHeight = (size * scale) / availableHeight();
-  const byWidth = ((2 * r) * scale) / (window.innerWidth * 0.88);
-  return Math.max(byHeight, byWidth);
+  // Fill the band between the wordmark and the rail with the wand, whichever way the viewport is
+  // pointing. The first version of this fitted a number built from the ring radius and the gap to
+  // the height, which is not a height any object has -- a catenoid is one ring wide and the gap
+  // tall -- so on a wide screen it sat at two fifths of the frame with the whole lower half empty.
+  // Measuring the projection instead of guessing it costs a few iterations and cannot be wrong
+  // about perspective, which a closed form at this distance was: the version after that one
+  // overfilled and cut the top ring off at the edge of the window.
+  const free = band();
+  const centre = (free.top + free.bottom) / 2;
+  for (let i = 0; i < 6; i += 1) {
+    const b = painter.screenBox(view, scene);
+    const need = Math.max(
+      (b.maxX - b.minX) / (window.innerWidth * 0.86),
+      (b.maxY - b.minY) / (free.height * 0.88),
+    );
+    // A screen point is the anchor minus height times scale, so the anchor moves the whole picture
+    // by exactly as much as the box is off the middle of the band. Filling the band and centring in
+    // it are two different adjustments, and only one of them is a camera distance.
+    painter.focusY += centre - (b.minY + b.maxY) / 2;
+    if (Math.abs(need - 1) < 0.004) break;
+    view.dist = Math.max(9, Math.min(60, view.dist * need));
+  }
+  return view.dist;
 }
 
 let needFit = true;
@@ -133,7 +160,10 @@ function popped(why) {
     return;
   }
   if (why === 'drained') {
-    say(`The film ran thin and let go. The thinnest patch was <b>${m.thin.toFixed(2)} &micro;m</b>, and a film below about 0.03 &micro;m cannot hold itself together. <b>Dip</b> puts the water back.`);
+    const lean = scene.tilt > 0.12
+      ? ' Leaning the hoop asks the film to hold ground it never covered, and liquid runs down rather than sideways, so the new surface goes black before the rest of it does.'
+      : '';
+    say(`The film ran thin and let go. The thinnest patch was <b>${m.thin.toFixed(2)} &micro;m</b>, and a film below about 0.03 &micro;m cannot hold itself together.${lean} <b>Dip</b> puts the water back.`);
     return;
   }
   say(`Gone at <b>${shownGap.toFixed(2)} radii</b> apart. Past 1.33 there is no minimal surface spanning two equal rings, so there was nothing for the film to relax into &mdash; the neck is not torn, it is un-solvable. <b>Dip</b> to start again.`);
@@ -202,7 +232,7 @@ function readout() {
   const waist = m.alive ? m.waist : null;
   ui.chips.waist.hidden = waist === null;
   if (waist !== null) {
-    ui.chips.waist.innerHTML = `waist <b>${waist.toFixed(2)} cm</b> &middot; gap ${(m.gapRatio ?? 0).toFixed(2)} of ${m.limit}`;
+    ui.chips.waist.innerHTML = `waist <b>${waist.toFixed(2)} cm</b> &middot; gap ${(m.gapRatio ?? 0).toFixed(2)} of ${m.limit.toFixed(2)}`;
     ui.chips.waist.classList.toggle('alert', m.gapRatio > CATENOID_LIMIT);
   }
   ui.chips.thin.innerHTML = m.alive
@@ -336,14 +366,33 @@ syncControls();
 requestAnimationFrame(tick);
 
 /**
- * The seam the browser checks drive. Golden frames must be reachable without waiting, so a
- * test rebuilds the world and advances it a stated number of simulated seconds, and gets the
- * same film every time: the flow is deterministic and no wall clock enters it.
+ * Advance the world a stated number of simulated seconds and paint exactly one frame.
+ *
+ * The seam the browser checks drive: golden frames have to be reachable without waiting, and a
+ * stated number of seconds gets the same film every time, because the flow is deterministic and
+ * no wall clock enters it. A module function rather than a method, because `pose` has to call it
+ * as itself -- as an object property it was invisible to `pose`, and the first run of the checks
+ * through this seam died on `ReferenceError: advance is not defined`, which `node --check` cannot
+ * see because it parses a file and never resolves a name.
  */
+function advance(seconds) {
+  for (let i = 0; i < Math.round(seconds / (1 / 60)); i += 1) scene.step(1 / 60);
+  painter.frame(scene, view, {});
+  // The chips are part of what a check observes, so they are written from the same model in the
+  // same call. Waiting for the next rAF left the chip one relaxation behind the number it quotes.
+  readout();
+  return scene.metrics();
+}
+
 window.soap = {
   scene,
   view,
   painter,
+  // What a dip restores the film to, so a check can hold the dip to its own promise instead of
+  // to a number copied out of the source and left there to drift.
+  dipThickness: DIP_THICKNESS,
+  /** The painted box of the wand, so a check can hold framing to what it can measure. */
+  box: () => painter.screenBox(view, scene),
   pause() {
     running = false;
   },
@@ -351,25 +400,21 @@ window.soap = {
     running = true;
     last = performance.now();
   },
-  pose({ kind = 'twin', gap = 1.0, tiltDeg = 0, seconds = 3, thickness = 2.2 }) {
+  /** @param thickness micrometres to set the film to, or null to leave a fresh dip alone. */
+  pose({ kind = 'twin', gap = 1.0, tiltDeg = 0, seconds = 3, thickness = null }) {
     running = false;
     scene.setPreset(kind);
     shownGap = gap;
     scene.setTilt((tiltDeg * Math.PI) / 180);
     scene.setGapRatio(gap);
-    scene.film.thickness.fill(thickness);
+    if (thickness !== null) scene.film.thickness.fill(thickness);
     needFit = true;
     resize();
     advance(seconds);
     syncControls();
-    readout();
     return scene.metrics();
   },
-  advance(seconds) {
-    for (let i = 0; i < Math.round(seconds / (1 / 60)); i += 1) scene.step(1 / 60);
-    painter.frame(scene, view, {});
-    return scene.metrics();
-  },
+  advance,
   dismiss() {
     ui.card.style.display = 'none';
     ui.note.classList.remove('show');

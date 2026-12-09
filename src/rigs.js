@@ -108,7 +108,13 @@ export function discTopology({ rings, segments }) {
       const b = 1 + (i - 1) * segments + ((j + 1) % segments);
       const c = 1 + i * segments + j;
       const d = 1 + i * segments + ((j + 1) % segments);
-      tris.push([a, c, d], [a, d, b]);
+      // Alternate which diagonal splits each quad. One family everywhere gives the upwind
+      // drainage a preferred direction -- liquid is carried along the split rather than down --
+      // and the film answers with a standing checkerboard two cells wide, which reads on screen
+      // as stained glass and is not a prediction of anything. See drain.test.mjs, which grades
+      // how far one cell's thickness is allowed to sit from its neighbour's.
+      if ((i + j) % 2 === 0) tris.push([a, c, d], [a, d, b]);
+      else tris.push([a, c, b], [b, c, d]);
     }
   }
   return { positions, pins, tris };
@@ -136,7 +142,13 @@ export function annulusTopology({ rings, segments }) {
       const b = i * segments + ((j + 1) % segments);
       const c = (i + 1) * segments + j;
       const d = (i + 1) * segments + ((j + 1) % segments);
-      tris.push([a, c, d], [a, d, b]);
+      // Alternate which diagonal splits each quad. One family everywhere gives the upwind
+      // drainage a preferred direction -- liquid is carried along the split rather than down --
+      // and the film answers with a standing checkerboard two cells wide, which reads on screen
+      // as stained glass and is not a prediction of anything. See drain.test.mjs, which grades
+      // how far one cell's thickness is allowed to sit from its neighbour's.
+      if ((i + j) % 2 === 0) tris.push([a, c, d], [a, d, b]);
+      else tris.push([a, c, b], [b, c, d]);
     }
   }
   return { positions, pins, tris };

@@ -25,13 +25,41 @@ const LAMBDA = [0.65, 0.545, 0.46];
  * thick is colourless and the liquid gathered at the bottom of a wand looks like poured
  * silver rather than like a oil slick. Drop this term and a 20 um pool sits on its 90th
  * fringe, where three sampled wavelengths pick hues about as meaningfully as noise.
+ *
+ * The value is set by where real films stop showing colour, not by how much colour is wanted.
+ * Path difference is 2 n d = 2.66 d at normal incidence, so this envelope keeps 0.78 of the
+ * contrast at 0.75 um -- a dipped film, on its fourth order, where the hues are brightest --
+ * 0.37 at 1.5 um, and 0.06 by 2.5 um, which is where a real film turns silvery. It sat at 1.2
+ * for a while, which is 0.25 at 0.75 um: that answered mesh-scale hue noise by taking the
+ * iridescence off the whole drained film, and the plate came back grey. The noise wants the
+ * thickness smoothed, which is what facetAveraged is for; this term is not where that is won.
  */
-const COHERENCE = 3.5;
+const COHERENCE = 4;
+/**
+ * The most of itself one layer of film adds to the picture.
+ *
+ * A bare dielectric returns about a twentieth of the light that falls on it, and even at the top of
+ * a fringe a soap film is a sheet you look *through*, not a surface you look *at*. That matters
+ * more now that the sheet is composited additively: two of them, one behind the other, each add
+ * their own light. The waist of a catenoid is exactly that: the near sheet seen through the far
+ * one, two layers adding where the film folds away from you. So the ceiling is set by the pair,
+ * not by the single sheet -- at 0.45 two layers at the top of a fringe still come to 0.9, which
+ * leaves a tenth for what is behind them and cannot clip the waist to a white hole.
+ */
+const FILM_GAIN = 0.45;
+/**
+ * How far, in rings of touching facets, the reflected bands are averaged before they become colour.
+ *
+ * Chosen by looking at the result. Two rings still showed the lattice: a facet is forty pixels
+ * across and its neighbour disagreed enough in hue to draw every edge of it. Four takes the sheet
+ * smooth while the waist keeps its band; six paled the band away, which is the failure this dial
+ * has to avoid as much as the mesh.
+ */
+const PATCH_PASSES = 4;
+/** CSS px each facet is grown by, so the mesh has no hairline where two facets meet. */
+const SEAM = 0.9;
 /** Key light, unit vector in scene space: high, to the left, slightly towards the viewer. */
 const KEY = normalize([-0.42, -0.62, 0.66]);
-/** Screen-space expansion of each triangle, in CSS px, to close the seams between them. */
-const SEAM = 0.45;
-
 function normalize(v) {
   const m = Math.hypot(v[0], v[1], v[2]) || 1;
   return [v[0] / m, v[1] / m, v[2] / m];
@@ -45,6 +73,37 @@ export class Painter {
   #rgba = new Float64Array(0);
   #order = new Int32Array(0);
   #scratch = [0, 0, 0];
+
+  /** The three interference bands each facet reflects, before and after the patch average. */
+  #band = new Float64Array(0);
+  #bandAvg = new Float64Array(0);
+  /** Twice the area of each facet: the weight it carries in the vertex gathers. */
+  #fw = new Float64Array(0);
+
+  /**
+   * The film is painted into a buffer at half the device resolution and blitted up.
+   *
+   * Two reasons, one of them a gain. A facet is about fifteen pixels across and each one carries
+   * a slightly different hue, which the eye reads as a mesh however gently the field is shaded;
+   * the bilinear blow-up is what a film of that softness actually looks like. And the sheet is
+   * the only thing in the scene without an edge to land on, so quartering its pixels costs the
+   * picture nothing while the wire, the annotations and the pop stay drawn at full resolution.
+   * A blur travels with the blow-up, because bilinear alone leaves the tile boundaries as a
+   * spiderweb -- which is all the contrast a near-uniform disc has left to show.
+   */
+  #soft = null;
+  #softCtx = null;
+  /** Whether this canvas honours a filter, which is what makes the blow-up read as a surface. */
+  #softBlur = true;
+
+  /** Area-weighted normals gathered at the vertices, so the surface is shaded smooth. */
+  #vnorm = new Float64Array(0);
+  /** Patch colour gathered at the vertices, so a facet can be filled with a ramp. */
+  #vband = new Float64Array(0);
+  #vw = new Float64Array(0);
+
+  /** Per-facet lighting a colour ramp cannot carry: key, sheen lift, bare-dielectric body. */
+  #par = new Float64Array(0);
 
   constructor(canvas) {
     this.canvas = canvas;
@@ -60,6 +119,9 @@ export class Painter {
     this.w = cssW;
     this.h = cssH;
     this.dpr = dpr;
+    // Where the world's middle lands vertically. The page puts this on the band between the
+    // wordmark and the rail; the default is where it used to be guessed from the viewport.
+    this.focusY = cssH * 0.46;
     this.canvas.width = Math.max(1, Math.round(cssW * dpr));
     this.canvas.height = Math.max(1, Math.round(cssH * dpr));
   }
@@ -70,8 +132,17 @@ export class Painter {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const cam = this.#camera(view);
     this.#background(ctx, cam);
-    if (scene.film.alive) this.#film(ctx, scene, cam, 0);
-    else if (scene.pop !== null) this.#retracting(ctx, scene, cam);
+    if (scene.film.alive || scene.pop !== null) {
+      this.#filmSoft(scene, cam);
+      if (this.#softBlur) {
+        ctx.filter = 'blur(8px)';
+        ctx.drawImage(this.#soft, 0, 0, this.w, this.h);
+        ctx.filter = 'none';
+      } else {
+        ctx.drawImage(this.#soft, 0, 0, this.w, this.h);
+      }
+    }
+    if (!scene.film.alive && scene.pop !== null) this.#popFlash(ctx, scene, cam);
     this.#wires(ctx, scene, cam, fx.hint ?? null);
     this.#vignette(ctx);
   }
@@ -108,7 +179,7 @@ export class Painter {
     const y = vx * cam.up[0] + vy * cam.up[1] + vz * cam.up[2];
     const k = cam.scale / Math.max(depth, 1e-3);
     out[0] = this.w * 0.5 + x * k;
-    out[1] = this.h * 0.46 - y * k;
+    out[1] = this.focusY - y * k;
     out[2] = depth;
     return out;
   }
@@ -150,45 +221,120 @@ export class Painter {
    * them far-to-near. The shade pass cannot draw, because a film is one surface folded in
    * front of itself and painting it in mesh order would put the far side on top.
    */
+  /** Ensure the half-scale buffer exists and is cleared, then paint the film into it. */
+  #filmSoft(scene, cam) {
+    const scale = this.dpr * 0.5;
+    const w = Math.max(1, Math.ceil(this.w * scale));
+    const h = Math.max(1, Math.ceil(this.h * scale));
+    if (this.#soft === null) {
+      this.#soft = document.createElement('canvas');
+      this.#softCtx = this.#soft.getContext('2d');
+      this.#softBlur = typeof this.#softCtx.filter === 'string';
+    }
+    if (this.#soft.width !== w || this.#soft.height !== h) {
+      this.#soft.width = w;
+      this.#soft.height = h;
+    }
+    const ctx = this.#softCtx;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, this.w, this.h);
+    // Each facet is laid over what is behind it, which is what a sheet of soap does: it reflects
+    // a fraction of the light that reaches it and lets the rest through, so what comes back from
+    // several along one ray is 1 - (1-R1)(1-R2)..., a sum that saturates below white.
+    //
+    // `lighter` was here because a canvas multiplies the coverage of two adjacent triangles at
+    // their shared edge instead of summing it, and the missing quarter is a dark hairline along
+    // every edge of the mesh. Adding closes that for free -- and then three sheets where the film
+    // turns to meet the wire landed on one pixel and clipped it to a white blob with the mesh's
+    // teeth in it. SEAM below closes the hairline instead, geometrically, and the blend goes back
+    // to being the physics.
+    ctx.globalCompositeOperation = 'source-over';
+    if (scene.film.alive) this.#film(ctx, scene, cam, 0);
+    else this.#retract(ctx, scene, cam);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /**
+   * Draw the film: gather the surface, shade every facet, then paint them back to front.
+   *
+   * The gather pass exists because a facet has two jobs that cannot be done in one sweep. Its
+   * normal is a sample of a smooth field, so it has to be built from every facet that touches its
+   * three vertices -- and reading those sums while still accumulating them made the shading depend
+   * on mesh order, with a facet shaded from whichever neighbours happened to come earlier. So the
+   * normals and the vertex thickness are finished here, and nothing is coloured until they are.
+   *
+   * A facet is then filled with a ramp rather than a flat colour. A band of interference is a
+   * curve, and a triangle paints it as a staircase one step per facet: at forty pixels a side on
+   * the shipped lattice that staircase was the most expensive thing in the picture, because there
+   * is nothing else on a film for the eye to hold on to. The thickness field is smooth enough to
+   * be locally linear over one facet, so a linear gradient along its screen-space gradient gets
+   * the interpolation right where it matters and costs one object per triangle.
+   */
   #film(ctx, scene, cam, offset) {
     const f = scene.film;
     const p = f.pos;
+    const nT = f.triCount;
     if (this.#pts.length < f.n * 3) this.#pts = new Float64Array(f.n * 3);
-    if (this.#depth.length < f.triCount) {
-      this.#depth = new Float64Array(f.triCount);
-      this.#rgba = new Float64Array(f.triCount * 4);
-      this.#order = new Int32Array(f.triCount);
+    if (this.#depth.length < nT) {
+      this.#depth = new Float64Array(nT);
+      this.#rgba = new Float64Array(nT * 4);
+      this.#order = new Int32Array(nT);
+      this.#par = new Float64Array(nT * 3);
+      this.#band = new Float64Array(nT * 3);
+      this.#bandAvg = new Float64Array(nT * 3);
+      this.#fw = new Float64Array(nT);
     }
+    if (this.#vnorm.length < f.n * 3) this.#vnorm = new Float64Array(f.n * 3);
+    if (this.#vband.length < f.n * 3) this.#vband = new Float64Array(f.n * 3);
+    if (this.#vw.length < f.n) this.#vw = new Float64Array(f.n);
+    this.#vnorm.fill(0, 0, f.n * 3);
+    this.#vband.fill(0, 0, f.n * 3);
+    this.#vw.fill(0, 0, f.n);
     const pts = this.#pts;
     const s = this.#scratch;
     this.#lastTris = f.tris;
-    this.#lastTriN = f.triCount;
+    this.#lastTriN = nT;
     for (let i = 0; i < f.n; i += 1) {
       this.#project(cam, p[3 * i], p[3 * i + 1], p[3 * i + 2], s);
       pts[3 * i] = s[0];
       pts[3 * i + 1] = s[1];
       pts[3 * i + 2] = s[2];
     }
-    const tint = this.#tintScratch ?? (this.#tintScratch = new Float64Array(3));
-    for (let t = 0; t < f.triCount; t += 1) {
+
+    // Gather the normals. The cross product is left unnormalised because its length is twice the
+    // facet's area, which is the weight a vertex normal should give that facet -- and the same
+    // weight averages its colour, so a vertex sitting on three tiny facets is not told it is thick.
+    for (let t = 0; t < nT; t += 1) {
       const a = f.tris[3 * t] * 3;
       const b = f.tris[3 * t + 1] * 3;
       const c = f.tris[3 * t + 2] * 3;
       this.#depth[t] = (pts[a + 2] + pts[b + 2] + pts[c + 2]) / 3;
       this.#order[t] = t;
-      const ux = p[b] - p[a];
-      const uy = p[b + 1] - p[a + 1];
-      const uz = p[b + 2] - p[a + 2];
-      const vx = p[c] - p[a];
-      const vy = p[c + 1] - p[a + 1];
-      const vz = p[c + 2] - p[a + 2];
-      let nx = uy * vz - uz * vy;
-      let ny = uz * vx - ux * vz;
-      let nz = ux * vy - uy * vx;
-      const nm = Math.hypot(nx, ny, nz) || 1;
-      nx /= nm;
-      ny /= nm;
-      nz /= nm;
+      const nx = (p[b + 1] - p[a + 1]) * (p[c + 2] - p[a + 2]) - (p[b + 2] - p[a + 2]) * (p[c + 1] - p[a + 1]);
+      const ny = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2]);
+      const nz = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[c] - p[a]);
+      const w = Math.hypot(nx, ny, nz);
+      this.#fw[t] = w;
+      for (const i of [a, b, c]) {
+        this.#vnorm[i] += nx;
+        this.#vnorm[i + 1] += ny;
+        this.#vnorm[i + 2] += nz;
+      }
+    }
+
+    // Light every facet and reflect the three bands off it, before any of it is averaged: the
+    // angle is part of what the patch returns, so the average has to come after it.
+    for (let t = 0; t < nT; t += 1) {
+      const a = f.tris[3 * t] * 3;
+      const b = f.tris[3 * t + 1] * 3;
+      const c = f.tris[3 * t + 2] * 3;
+      let nx = this.#vnorm[a] + this.#vnorm[b] + this.#vnorm[c];
+      let ny = this.#vnorm[a + 1] + this.#vnorm[b + 1] + this.#vnorm[c + 1];
+      let nz = this.#vnorm[a + 2] + this.#vnorm[b + 2] + this.#vnorm[c + 2];
+      const sm = Math.hypot(nx, ny, nz) || 1;
+      nx /= sm;
+      ny /= sm;
+      nz /= sm;
       const mx = (p[a] + p[b] + p[c]) / 3;
       const my = (p[a + 1] + p[b + 1] + p[c + 1]) / 3;
       const mz = (p[a + 2] + p[b + 2] + p[c + 2]) / 3;
@@ -199,76 +345,172 @@ export class Painter {
       ex /= em;
       ey /= em;
       ez /= em;
+      // A film has no back, so whichever way the facet happens to face, it faces you.
       if (nx * ex + ny * ey + nz * ez < 0) {
         nx = -nx;
         ny = -ny;
         nz = -nz;
       }
       const cosInc = Math.max(0, nx * ex + ny * ey + nz * ez);
-      this.#tint(f.thickness[t], cosInc, tint, 0);
       const lit = 0.30 + 0.90 * Math.abs(nx * KEY[0] + ny * KEY[1] + nz * KEY[2]);
-      // Grazing light is what makes a film glow along its edge: a bare dielectric returns far
-      // more at a shallow angle, and this is that Fresnel rise in a single term.
-      const graze = 1 - cosInc;
+      // What a sheet reflects before any interference is counted: a bare dielectric returns a few
+      // per cent, rising towards a mirror at a grazing angle. The first version of this term was
+      // four times too generous, which pooled white along the bottom of a hoop where the liquid
+      // collects -- a real Plateau border is silvery, not clipped.
+      const body = 0.02 + 0.09 * (1 - cosInc);
       const hx = KEY[0] + ex;
       const hy = KEY[1] + ey;
       const hz = KEY[2] + ez;
       const hm = Math.hypot(hx, hy, hz) || 1;
-      const spec = Math.max(0, (nx * hx + ny * hy + nz * hz) / hm) ** 48;
-      const body = 0.05 + 0.17 * graze;
-      const r = Math.min(1, tint[0] * 1.06 * lit + body * 0.66 + spec * 0.92);
-      const g = Math.min(1, tint[1] * 1.02 * lit + body * 0.84 + spec * 0.98);
-      const bl = Math.min(1, tint[2] * 1.12 * lit + body + spec);
-      const alpha = Math.min(0.95, 0.11 + 2.3 * Math.max(r, g, bl) + offset);
-      const o = t * 4;
-      this.#rgba[o] = r;
-      this.#rgba[o + 1] = g;
-      this.#rgba[o + 2] = bl;
-      this.#rgba[o + 3] = alpha;
+      // A wide, soft sheen rather than a mirror glint: a facet is a tenth of the film's height,
+      // and a lobe that narrow paints one facet at a time, which reads as a white hole in it.
+      const lift = 1 + 0.45 * Math.max(0, (nx * hx + ny * hy + nz * hz) / hm) ** 8;
+      const lq = t * 3;
+      this.#par[lq] = lit;
+      this.#par[lq + 1] = lift;
+      this.#par[lq + 2] = body;
+      this.#tint(f.thickness[t], cosInc, this.#band, t * 3);
     }
+
+    // What leaves the sheet is the patch average of what it reflected. A facet is 0.26 cm across,
+    // and across that the interference phase turns over: sampling it once per facet and stopping
+    // there aliased the sheet into a magenta-and-green checkerboard at the mesh scale, which is
+    // nothing a film ever looks like. Averaging the *bands* -- light, incoherently -- broadens a
+    // fringe instead of stepping on it, and washes a field of fine ones towards silver.
+    f.averageFacets(this.#band, 3, PATCH_PASSES, this.#bandAvg);
+    const bandAvg = this.#bandAvg;
+    for (let t = 0; t < nT; t += 1) {
+      const a = f.tris[3 * t];
+      const b = f.tris[3 * t + 1];
+      const c = f.tris[3 * t + 2];
+      const w = this.#fw[t];
+      const o = t * 3;
+      const q = t * 4;
+      const lq = t * 3;
+      for (let k = 0; k < 3; k += 1) {
+        const v = bandAvg[o + k] * w;
+        this.#vband[a * 3 + k] += v;
+        this.#vband[b * 3 + k] += v;
+        this.#vband[c * 3 + k] += v;
+      }
+      this.#vw[a] += w;
+      this.#vw[b] += w;
+      this.#vw[c] += w;
+      this.#colour(bandAvg, o, this.#par[lq], this.#par[lq + 1], this.#par[lq + 2], offset, this.#rgba, q);
+    }
+
     const depth = this.#depth;
     const order = this.#order;
+    const par = this.#par;
+    const vw = this.#vw;
+    const sh = this.#shadeOut;
     order.sort((x, y) => depth[y] - depth[x]);
     for (let k = 0; k < order.length; k += 1) {
       const t = order[k];
-      if (t >= f.triCount) continue;
-      const a = f.tris[3 * t] * 3;
-      const b = f.tris[3 * t + 1] * 3;
-      const c = f.tris[3 * t + 2] * 3;
-      const o = t * 4;
-      this.#tri(ctx, pts, a, b, c, this.#rgba[o], this.#rgba[o + 1], this.#rgba[o + 2], this.#rgba[o + 3]);
+      if (t >= nT) continue;
+      const a = f.tris[3 * t];
+      const b = f.tris[3 * t + 1];
+      const c = f.tris[3 * t + 2];
+      const q = t * 4;
+      const lit = par[t * 3];
+      const lift = par[t * 3 + 1];
+      const body = par[t * 3 + 2];
+      // The patch colour each corner belongs to, lit as this facet is. A facet is then a ramp
+      // between its corners rather than a tile of one colour: on the shipped lattice a facet is
+      // forty pixels across and a film has nothing else for the eye to hold on to.
+      this.#corner(a, lit, lift, body, offset, sh, 0);
+      this.#corner(b, lit, lift, body, offset, sh, 4);
+      this.#corner(c, lit, lift, body, offset, sh, 8);
+      // A linear gradient runs between two points, so it runs between the two corners that
+      // disagree most. What that difference leaves the third corner out by is under a channel
+      // step, which is why the flat fill below is not a compromise you can see.
+      const da = Math.max(Math.abs(sh[0] - sh[4]), Math.abs(sh[1] - sh[5]), Math.abs(sh[2] - sh[6]));
+      const db = Math.max(Math.abs(sh[4] - sh[8]), Math.abs(sh[5] - sh[9]), Math.abs(sh[6] - sh[10]));
+      const dc = Math.max(Math.abs(sh[8] - sh[0]), Math.abs(sh[9] - sh[1]), Math.abs(sh[10] - sh[2]));
+      let style = this.#css(this.#rgba, q);
+      let i0 = a;
+      let i1 = b;
+      let worst = da;
+      if (db > worst) { worst = db; i0 = b; i1 = c; }
+      if (dc > worst) { worst = dc; i0 = c; i1 = a; }
+      if (worst > 1 / 96) {
+        const grad = ctx.createLinearGradient(pts[i0 * 3], pts[i0 * 3 + 1], pts[i1 * 3], pts[i1 * 3 + 1]);
+        grad.addColorStop(0, i0 === a ? this.#css(sh, 0) : i0 === b ? this.#css(sh, 4) : this.#css(sh, 8));
+        grad.addColorStop(1, i1 === a ? this.#css(sh, 0) : i1 === b ? this.#css(sh, 4) : this.#css(sh, 8));
+        style = grad;
+      }
+      this.#tri(ctx, pts, a * 3, b * 3, c * 3, style);
     }
   }
 
-  #tri(ctx, pts, a, b, c, r, g, bl, alpha) {
-    const ax = pts[a];
-    const ay = pts[a + 1];
-    const bx = pts[b];
-    const by = pts[b + 1];
-    const cx = pts[c];
-    const cy = pts[c + 1];
+  /**
+   * Colour and opacity of a patch reflecting `band` -- the three bands, already averaged over
+   * the patch -- lit as `lit` with sheen `lift` and bare-dielectric body `body`.
+   *
+   * The opacity comes from reflectance averaged over the three bands, not from the brightest of
+   * them. Keying it to brightness drew the mesh: where the film is a near-uniform thickness the
+   * colour barely differs facet to facet, so the only thing left for the eye to find was the
+   * opacity step across each shared edge, and it found a spiderweb of every triangle in the
+   * lattice. Averaging the bands is smooth in thickness -- the three oscillate partly out of
+   * phase -- and it says the physical thing: a film approaching the black-film limit returns
+   * almost nothing, so it stops being seen.
+   */
+  #colour(band, o, lit, lift, body, offset, out, q) {
+    const mean = (band[o] + band[o + 1] + band[o + 2]) / 3;
+    out[q] = Math.min(1, band[o] * 1.06 * lit * lift + body * 0.66);
+    out[q + 1] = Math.min(1, band[o + 1] * 1.02 * lit * lift + body * 0.84);
+    out[q + 2] = Math.min(1, band[o + 2] * 1.12 * lit * lift + body);
+    out[q + 3] = Math.min(FILM_GAIN, FILM_GAIN * 1.65 * mean + offset);
+  }
+
+  /** The same, for the patch colour gathered at vertex `vi`, written to `out` at offset `o`. */
+  #corner(vi, lit, lift, body, offset, out, o) {
+    const w = this.#vw[vi] || 1;
+    const b = this.#bandScratch;
+    b[0] = this.#vband[vi * 3] / w;
+    b[1] = this.#vband[vi * 3 + 1] / w;
+    b[2] = this.#vband[vi * 3 + 2] / w;
+    this.#colour(b, 0, lit, lift, body, offset, out, o);
+  }
+
+  #css(c, o) {
+    return `rgba(${(c[o] * 255) | 0},${(c[o + 1] * 255) | 0},${(c[o + 2] * 255) | 0},${c[o + 3].toFixed(3)})`;
+  }
+
+  /**
+   * Fill one facet, grown by SEAM on every side.
+   *
+   * Growing it makes neighbours overlap rather than meet: coverage that would have multiplied to
+   * three quarters of the light along a shared edge is now over-covered, and the hairline that
+   * used to draw the whole lattice is gone. The growth is a fraction of a pixel against a facet
+   * forty across, so no band moves by a visible amount to buy it.
+   */
+  #tri(ctx, pts, a, b, c, style) {
+    const ax = pts[a], ay = pts[a + 1];
+    const bx = pts[b], by = pts[b + 1];
+    const cx = pts[c], cy = pts[c + 1];
     const gx = (ax + bx + cx) / 3;
     const gy = (ay + by + cy) / 3;
     ctx.beginPath();
-    ctx.moveTo(...this.#outward(ax, ay, gx, gy));
-    ctx.lineTo(...this.#outward(bx, by, gx, gy));
-    ctx.lineTo(...this.#outward(cx, cy, gx, gy));
+    ctx.moveTo(...this.#grown(ax, ay, gx, gy));
+    ctx.lineTo(...this.#grown(bx, by, gx, gy));
+    ctx.lineTo(...this.#grown(cx, cy, gx, gy));
     ctx.closePath();
-    ctx.fillStyle = `rgba(${(r * 255) | 0},${(g * 255) | 0},${(bl * 255) | 0},${alpha.toFixed(3)})`;
+    ctx.fillStyle = style;
     ctx.fill();
   }
 
-  /** Push a corner away from its triangle's centre so adjacent fills overlap slightly. */
-  #outward(x, y, gx, gy) {
+  /** A vertex pushed directly away from its facet's centre, so every edge stands off by SEAM. */
+  #grown(x, y, gx, gy) {
     const dx = x - gx;
     const dy = y - gy;
     const m = Math.hypot(dx, dy);
     if (m < 1e-6) return [x, y];
-    const k = SEAM / m;
-    return [x + dx * k, y + dy * k];
+    const k = (m + SEAM * 2) / m;
+    return [gx + dx * k, gy + dy * k];
   }
 
-  #retracting(ctx, scene, cam) {
+  #retract(ctx, scene, cam) {
     const f = scene.film;
     const near = f.retractTargets();
     const p = f.pos;
@@ -288,6 +530,9 @@ export class Painter {
     f.pos = draw;
     this.#film(ctx, scene, cam, 0.10 * (1 - k));
     f.pos = saved;
+  }
+
+  #popFlash(ctx, scene, cam) {
     if (scene.pop.t < 0.5) {
       const s = this.#project(cam, scene.pop.at[0], scene.pop.at[1], scene.pop.at[2], this.#scratch);
       const life = scene.pop.t / 0.5;
@@ -351,7 +596,15 @@ export class Painter {
     const a = 0.55 + 0.25 * Math.sin(time * 3.4);
     ctx.strokeStyle = `rgba(180,235,250,${a.toFixed(3)})`;
     ctx.lineWidth = Math.max(1.4, lw * 0.7);
-    const x = right + lw * 3.4;
+    ctx.font = '600 13px "DejaVu Sans", sans-serif';
+    ctx.textBaseline = 'middle';
+    // A portrait phone spans the ring nearly edge to edge, so the word outside the widest point
+    // came out cut and left two chevrons with nothing to say. When it will not fit, the mark goes
+    // inside that point instead, with the text hanging back from the chevrons.
+    const offset = lw * 3.4;
+    const width = ctx.measureText('pull').width;
+    const outside = right + offset + 11 + width <= this.w - 8;
+    const x = right + (outside ? offset : -offset);
     for (const dy of [-9, 9]) {
       ctx.beginPath();
       ctx.moveTo(x - 5, ry + dy * 0.45);
@@ -360,10 +613,8 @@ export class Painter {
       ctx.stroke();
     }
     ctx.fillStyle = `rgba(206,242,252,${(a + 0.2).toFixed(3)})`;
-    ctx.font = '600 13px "DejaVu Sans", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('pull', x + 11, ry);
+    ctx.textAlign = outside ? 'left' : 'right';
+    ctx.fillText('pull', x + (outside ? 11 : -11), ry);
   }
 
   #stroke(ctx, path) {
@@ -382,10 +633,50 @@ export class Painter {
     ctx.fillRect(0, 0, this.w, this.h);
   }
 
-  #tintScratch;
+  #shadeOut = new Float64Array(12);
+  #bandScratch = new Float64Array(3);
   #retractPos;
   #lastTris = null;
   #lastTriN = 0;
+
+  /**
+   * The box the apparatus occupies on screen, wires and film together.
+   *
+   * Framing is a claim about pixels, so it is measured through the projection the frame itself
+   * uses instead of guessed from a radius. Every estimate tried here has been wrong in a way the
+   * eye notices: first a film two fifths of the frame with the lower half empty, then a ring cut
+   * off at the top, because a hoop close to the eye is not the size the orthographic picture of
+   * it says it is.
+   */
+  screenBox(view, scene) {
+    const cam = this.#camera(view);
+    const out = [0, 0, 0];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const take = () => {
+      if (out[0] < minX) minX = out[0];
+      if (out[0] > maxX) maxX = out[0];
+      if (out[1] < minY) minY = out[1];
+      if (out[1] > maxY) maxY = out[1];
+    };
+    for (const wire of scene.rig.wires) {
+      for (let i = 0; i <= 64; i += 1) {
+        wire.pointAt(i / 64, out);
+        this.#project(cam, out[0], out[1], out[2], out);
+        take();
+      }
+    }
+    if (scene.film.alive) {
+      const p = scene.film.pos;
+      for (let i = 0; i < scene.film.n; i += 1) {
+        this.#project(cam, p[3 * i], p[3 * i + 1], p[3 * i + 2], out);
+        take();
+      }
+    }
+    return { minX, maxX, minY, maxY };
+  }
 
   /**
    * Was this screen point on the film in the frame just drawn? The page asks when a tap

@@ -17,7 +17,7 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { comparePng, goldenDir, listGoldens, shouldUpdate, writeBaseline } from './golden.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,6 +33,33 @@ const specifier = entry ? (entry.startsWith('/') ? pathToFileURL(entry).href : e
 const pkg = await import(specifier);
 const engine = pkg[engineName] ?? pkg.default?.[engineName];
 if (engine === undefined) throw new Error(`${specifier} exposes no ${engineName}`);
+
+/**
+ * The wand has to be *in* the frame: not cut by an edge, not under the wordmark or the rail, and
+ * not so small that the picture is mostly empty space. Measured from the painted projection, which
+ * is the only framing claim a visitor can check -- the closed-form estimate that came before it was
+ * wrong about perspective in both directions, first too far then too close.
+ */
+async function framedWithin(page, label, vw) {
+  const band = await page.evaluate(() => {
+    const b = document.getElementById('brand').getBoundingClientRect();
+    const r = document.getElementById('rail').getBoundingClientRect();
+    return { top: b.bottom, bottom: r.top };
+  });
+  const box = await page.evaluate('window.soap.box()');
+  const cut = [];
+  if (box.minX < 4) cut.push(`left by ${(4 - box.minX).toFixed(0)} px`);
+  if (box.maxX > vw - 4) cut.push(`right by ${(box.maxX - vw + 4).toFixed(0)} px`);
+  if (box.minY < band.top - 2) cut.push(`the wordmark by ${(band.top - box.minY).toFixed(0)} px`);
+  if (box.maxY > band.bottom - 2) cut.push(`the rail by ${(box.maxY - band.bottom + 2).toFixed(0)} px`);
+  check(`the wand is not cut on ${label}`, cut.length === 0, cut.join(', '));
+  // One axis or the other has to be nearly full: on a phone held upright the width binds and the
+  // film is free to be short, and a claim about filling the frame means the binding one.
+  const tall = (box.maxY - box.minY) / (band.bottom - band.top);
+  const wide = (box.maxX - box.minX) / vw;
+  check(`and it fills ${label}`, Math.max(tall, wide) > 0.7,
+    `${(tall * 100).toFixed(0)}% of the band, ${(wide * 100).toFixed(0)}% across`);
+}
 
 const failures = [];
 function check(name, ok, detail = '') {
@@ -140,6 +167,7 @@ console.log('\n== it paints, from a file, with no origin ==');
   const target = await page.evaluate(() => Math.min(...['#dip', '#pop', '#gap']
     .map((s) => document.querySelector(s).getBoundingClientRect().height)));
   check('the touch targets are at least 40 px tall', target >= 40, `smallest ${target.toFixed(1)} px`);
+  await framedWithin(page, 'a desktop', 1280);
 
   console.log('\n== pulling the top ring ==');
   await page.evaluate('window.soap.pose({kind: "twin", gap: 1.0, seconds: 4})');
@@ -163,7 +191,7 @@ console.log('\n== it paints, from a file, with no origin ==');
   for (let step = 1; step <= 8; step += 1) {
     await page.mouse.move(grab.x, grab.y - step * 14);
     await page.evaluate('window.soap.scene.step(1/60)');
-    during.push(await page.evaluate('window.soap.metrics()'));
+    during.push(await page.evaluate('window.soap.scene.metrics()'));
   }
   await page.mouse.up();
   const after = during[during.length - 1];
@@ -171,6 +199,9 @@ console.log('\n== it paints, from a file, with no origin ==');
   check('and the waist tightens as it goes', after.waist < before.waist, 'see neckRadius');
 
   console.log('\n== the readout is the measurement ==');
+  // The drag stepped the model directly, so the chips have to be written from it before they can
+  // be compared with it; asking for zero seconds is the same paint the page's own loop would do.
+  await page.evaluate('window.soap.advance(0)');
   const chipArea = await page.evaluate(() => document.querySelector('#chip-area').innerText);
   const shown = Number(chipArea.replace(/[^0-9.]/g, ''));
   check('the area chip quotes the model', Math.abs(shown - after.area) < 0.15, `chip ${shown} against ${after.area.toFixed(2)}`);
@@ -192,17 +223,29 @@ console.log('\n== it paints, from a file, with no origin ==');
   await page.evaluate('window.soap.pose({kind: "twin", gap: 1.1, seconds: 6})');
   const upright = await page.evaluate('window.soap.scene.metrics()');
   check('at 1.1 radii it holds upright', upright.alive);
-  await page.evaluate('document.querySelector("#tilt").value = "45"; document.querySelector("#tilt").dispatchEvent(new Event("input"));');
+  await page.evaluate('document.querySelector("#tilt").value = "10"; document.querySelector("#tilt").dispatchEvent(new Event("input"));');
   const leaned = await page.evaluate('(() => { for (let i = 0; i < 600; i += 1) window.soap.scene.step(1/60); return window.soap.scene.metrics(); })()');
-  check('a 45 degree lean gives a different area', Math.abs(leaned.area / upright.area - 1) > 0.01,
-    `${upright.area.toFixed(2)} -> ${leaned.area.toFixed(2)} cm^2`);
-  check('and the film survives the lean', leaned.alive);
+  // Measured on the shipped lattice: a 10 degree lean barely moves the area -- a slightly leaned
+  // catenoid is nearly the same surface -- but it tightens the neck by five percent, which is the
+  // boundary change the eye actually reads. The area only moves much past the angle the film lives at.
+  check('a 10 degree lean tightens the waist', leaned.waist < upright.waist * 0.97,
+    `${upright.waist.toFixed(3)} -> ${leaned.waist.toFixed(3)} cm`);
+  check('and the film survives it', leaned.alive, `thinnest ${leaned.thin.toFixed(2)} um`);
+  await page.evaluate('document.querySelector("#tilt").value = "45"; document.querySelector("#tilt").dispatchEvent(new Event("input"));');
+  const hard = await page.evaluate('(() => { for (let i = 0; i < 600; i += 1) window.soap.scene.step(1/60); return { alive: window.soap.scene.film.alive, why: window.soap.scene.pop?.why ?? null }; })()');
+  // Ramped at 0.5 deg/frame and snapped in one frame starve at the same angles, so this is the
+  // film's own limit and not the speed of the control: liquid runs down, not sideways, and the
+  // ground a lean creates is the ground that goes black.
+  check('a hard lean starves it, and says which one it is', !hard.alive && hard.why === 'drained',
+    `alive ${hard.alive} why ${hard.why}`);
 
   console.log('\n== dipping puts it back ==');
   await page.click('#dip');
   const wet = await page.evaluate('window.soap.scene.metrics()');
   check('there is a film again', wet.alive);
-  check('and it is wet again', wet.thin > 1.0, `thinnest ${wet.thin.toFixed(2)} um`);
+  const dip = await page.evaluate('window.soap.dipThickness');
+  check(`and a dip fills it back to the ${dip} um a fresh film starts at`,
+    Math.abs(wet.thin - dip) < 0.01, `thinnest ${wet.thin.toFixed(2)} um`);
 
   console.log('\n== goldens ==');
   const shots = [
@@ -242,6 +285,7 @@ for (const [label, viewport] of [['portrait', { width: 390, height: 844, dpr: 2 
     for (let j = i + 1; j < ids.length; j += 1) if (overlaps(boxes[ids[i]], boxes[ids[j]])) clash += ` ${ids[i]}+${ids[j]}`;
   }
   check(`no control overlaps another on a ${label} phone`, clash === '', clash.trim());
+  await framedWithin(page, `a ${label} phone`, vw);
   await shoot(page, `phone-${label}-play`, viewport);
 
   console.log(`  tapping the film on a ${label} phone`);

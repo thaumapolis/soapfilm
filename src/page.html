@@ -11,7 +11,9 @@
   --ink-dim: #a9bccb;
   --ink-dimmer: #7b8fa0;
   --bg: #070a10;
-  --panel: rgba(14, 21, 30, 0.86);
+  /* Opaque enough to read without a blur behind it: see the note on #note for why the
+     blur is not there. */
+  --panel: rgba(13, 19, 27, 0.94);
   --hair: rgba(150, 185, 210, 0.20);
   --film: #86d7e8;
   --film-2: #d9a7f0;
@@ -34,7 +36,10 @@ body { overscroll-behavior: none; }
 #brand h1 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: 0.10em; text-transform: uppercase; }
 #brand p { margin: 3px 0 0; font-size: 13px; color: var(--ink-dim); max-width: 34ch; }
 
-#chips { position: fixed; left: 18px; bottom: 122px; z-index: 3; display: flex; gap: 7px; flex-wrap: wrap; max-width: min(92vw, 620px); }
+/* In the rail's flow rather than pinned above it: the rail wraps to three or four rows on a
+   phone, so any fixed offset a chip sits at is a guess at that height, and the guess landed on
+   the wand buttons in both phone orientations. */
+#chips { display: flex; gap: 7px; flex-wrap: wrap; }
 .chip {
   font-family: var(--mono); font-size: 12.5px; line-height: 1;
   padding: 7px 10px; border-radius: 999px; border: 1px solid var(--hair);
@@ -47,8 +52,20 @@ body { overscroll-behavior: none; }
   position: fixed; left: 50%; transform: translateX(-50%); top: 16px; z-index: 4;
   max-width: min(92vw, 560px); padding: 11px 15px; border-radius: var(--r);
   background: var(--panel); border: 1px solid var(--hair); color: var(--ink);
-  font-size: 14px; line-height: 1.45; display: none; backdrop-filter: blur(7px);
+  font-size: 14px; line-height: 1.45; display: none;
 }
+/*
+ * No `backdrop-filter` anywhere on this page, and that is a render fix, not a taste call.
+ *
+ * A backdrop-filter on any element pushes Chromium's compositor into snapshotting what is
+ * behind it, and the 2D canvas is re-composited out of its own range: the brightest part of
+ * the film -- the liquid gathering at the bottom of a hoop -- came out clipped to pure white
+ * with the mesh's own teeth along its edge, over an area nowhere near the panel. Reading the
+ * canvas back with getImageData showed no pixel above 237 while the screenshot showed 255,
+ * which is how it was pinned to the compositor and not to the film. Observed on chromium
+ * 153.0.8010.12 headless; recorded in knowledge/screenshots.md. The panels are opaque enough
+ * that nothing was lost but the artefact.
+ */
 #note b { color: var(--film); }
 #note.show { display: block; }
 
@@ -56,7 +73,7 @@ body { overscroll-behavior: none; }
   position: fixed; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%);
   width: min(560px, 92vw); padding: 20px 22px 18px; border-radius: 16px;
   background: rgba(11, 17, 25, 0.93); border: 1px solid var(--hair);
-  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.7); backdrop-filter: blur(9px);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.7);
 }
 #card h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: 0.02em; }
 #card .lead { margin: 0 0 14px; font-size: 14px; color: var(--ink-dim); line-height: 1.5; }
@@ -74,8 +91,9 @@ body { overscroll-behavior: none; }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
   padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
   background: linear-gradient(180deg, rgba(5, 8, 13, 0), rgba(6, 9, 15, 0.92) 38%, rgba(4, 7, 11, 0.97));
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px;
+  display: flex; flex-direction: column; gap: 8px;
 }
+.row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
 .grp { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .grp > span.k { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink-dimmer); }
 .seg { display: flex; gap: 4px; }
@@ -87,7 +105,10 @@ body { overscroll-behavior: none; }
 .seg button[aria-pressed="true"] { background: rgba(134, 215, 232, 0.17); border-color: rgba(134, 215, 232, 0.6); color: #dff4fa; }
 .act button { min-width: 74px; }
 .gauge { position: relative; width: min(46vw, 300px); min-width: 150px; }
-input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: transparent; margin: 0; cursor: pointer; }
+/* 44px of hit area rather than 30: the track is 7px of ink and the thumb 26, which is a lot
+   to aim a thumb at. Chromium centres the runnable track in the box, so growing the box moves
+   nothing you can see -- only the place you are allowed to grab it from. */
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; margin: 0; cursor: pointer; }
 input[type="range"]::-webkit-slider-runnable-track {
   height: 7px; border-radius: 4px;
   background: linear-gradient(90deg, rgba(134, 215, 232, 0.75) 0 78%, rgba(240, 163, 94, 0.55) 78% 100%);
@@ -103,17 +124,19 @@ input[type="range"]::-webkit-slider-thumb {
 input[type="range"]::-moz-range-thumb {
   width: 24px; height: 24px; border-radius: 50%; background: #eef7fb; border: 2px solid #6fc4da;
 }
-.tick { position: absolute; left: 78%; top: 21px; width: 1px; height: 9px; background: var(--warn); }
+.tick { position: absolute; left: 78%; top: 31px; width: 1px; height: 9px; background: var(--warn); }
 .tick i {
-  position: absolute; left: 5px; top: -3px; font-family: var(--mono); font-size: 10.5px;
-  color: var(--warn); white-space: nowrap; font-style: normal;
+  /* Right-aligned on the tick so the sentence runs back over its own gauge instead of into the
+     tilt slider next door and off the screen on a phone. The card says it in full anyway. */
+  position: absolute; right: 5px; top: -3px; display: none; font-family: var(--mono);
+  font-size: 10.5px; color: var(--warn); white-space: nowrap; font-style: normal;
 }
+@media (min-width: 980px) { .tick i { display: block; } }
 .readout { font-family: var(--mono); font-size: 13px; color: var(--ink); }
 @media (max-height: 560px) {
   #brand { top: 10px; }
   #brand h1 { font-size: 17px; }
   #brand p { display: none; }
-  #chips { bottom: 96px; }
   #card { width: min(720px, 94vw); padding: 15px 18px; }
   #card h2 { font-size: 17px; }
   #card .lead { display: none; }
@@ -132,12 +155,6 @@ input[type="range"]::-moz-range-thumb {
   <p>A film on a wire, relaxed one step at a time towards the least area it can have.</p>
 </header>
 
-<div id="chips" aria-live="polite">
-  <span class="chip" id="chip-area">area <b>&mdash;</b></span>
-  <span class="chip" id="chip-waist">waist <b>&mdash;</b></span>
-  <span class="chip" id="chip-thin">thinnest <b>&mdash;</b></span>
-</div>
-
 <p id="note" role="status"></p>
 
 <section id="card" aria-labelledby="card-title">
@@ -155,28 +172,35 @@ input[type="range"]::-moz-range-thumb {
 </section>
 
 <footer id="rail">
-  <div class="grp">
-    <span class="k">wand</span>
-    <div class="seg" id="wands"></div>
+  <div id="chips" aria-live="polite">
+    <span class="chip" id="chip-area">area <b>&mdash;</b></span>
+    <span class="chip" id="chip-waist">waist <b>&mdash;</b></span>
+    <span class="chip" id="chip-thin">thinnest <b>&mdash;</b></span>
   </div>
-  <div class="grp" id="gapgrp">
-    <span class="k">gap <span class="readout" id="gap-value"></span> ring</span>
-    <div class="gauge">
-      <input id="gap" type="range" min="0.55" max="1.55" step="0.005" value="1.0" aria-label="Separation of the two rings, in ring radii">
-      <span class="tick"><i>1.33 &mdash; no surface exists past here</i></span>
+  <div class="row">
+    <div class="grp">
+      <span class="k">wand</span>
+      <div class="seg" id="wands"></div>
     </div>
-  </div>
-  <div class="grp" id="tiltgrp">
-    <span class="k">tilt <span class="readout" id="tilt-value"></span></span>
-    <div class="gauge">
-      <input id="tilt" type="range" min="0" max="55" step="1" value="0" aria-label="Tilt of the top ring, in degrees">
+    <div class="grp" id="gapgrp">
+      <span class="k">gap <span class="readout" id="gap-value"></span> ring</span>
+      <div class="gauge">
+        <input id="gap" type="range" min="0.55" max="1.55" step="0.005" value="1.0" aria-label="Separation of the two rings, in ring radii">
+        <span class="tick"><i>1.33 &mdash; no surface exists past here</i></span>
+      </div>
     </div>
-  </div>
-  <div class="grp">
-    <span class="k">&nbsp;</span>
-    <div class="act seg">
-      <button id="dip" type="button">Dip</button>
-      <button id="pop" type="button">Pop</button>
+    <div class="grp" id="tiltgrp">
+      <span class="k">tilt <span class="readout" id="tilt-value"></span></span>
+      <div class="gauge">
+        <input id="tilt" type="range" min="0" max="55" step="1" value="0" aria-label="Tilt of the top ring, in degrees">
+      </div>
+    </div>
+    <div class="grp">
+      <span class="k">&nbsp;</span>
+      <div class="act seg">
+        <button id="dip" type="button">Dip</button>
+        <button id="pop" type="button">Pop</button>
+      </div>
     </div>
   </div>
 </footer>

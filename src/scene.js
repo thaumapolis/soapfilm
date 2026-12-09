@@ -49,10 +49,24 @@ const DRAIN_RATE = 0.004;
 const EVAP_RATE = 0.01;
 
 /** Thickness of a film straight out of the dish, in micrometres. */
-const DIP_THICKNESS = 1.2;
+export const DIP_THICKNESS = 0.75;
 
 /** Flow substeps per simulated frame. More substeps reach equilibrium sooner per second. */
-const FLOW_SUBSTEPS = 6;
+/**
+ * Relaxation rounds per step, and the measured residual that decides between them.
+ *
+ * Mean curvature flow costs 0.1 ms a round on this lattice, so the number is not a frame-rate
+ * compromise -- it is how hard the surface is being asked to find itself. A settled film sits at
+ * an rms curvature of 3.8e-5 /cm, which is discretisation noise, and a film whose wire has just
+ * moved sits at 8.0e-3, two hundred times further from equilibrium. Spending 48 rounds while the
+ * surface is moving and 6 once it has arrived costs 4.7 ms during a change and 0.6 ms standing
+ * still. It is also what makes the headline claim answer: at 6 rounds a pair pulled to 1.55 radii
+ * takes 11.5 s of relaxation to close its neck, which reads as a film hanging on past a limit the
+ * page just said it was past. At 48 it takes 1.4 s.
+ */
+const FLOW_SETTLED = 1e-4;
+const FLOW_IDLE = 6;
+const FLOW_WORK = 48;
 
 /** Neck radius, as a fraction of the ring radius, at which the surface is declared gone. */
 const NECK_FRACTURE = 0.08;
@@ -139,7 +153,7 @@ export class Scene {
     this.time += dt;
     if (this.pop !== null) this.pop.t += dt;
     if (!this.film.alive) return;
-    this.film.step(FLOW_SUBSTEPS);
+    this.film.step(this.film.curvatureRms() > FLOW_SETTLED ? FLOW_WORK : FLOW_IDLE);
     this.film.drain(dt, DRAIN_RATE);
     this.film.evaporate(dt, EVAP_RATE);
     if (this.film.dryArea(BLACK_FILM) > BLACK_PATCH) {
