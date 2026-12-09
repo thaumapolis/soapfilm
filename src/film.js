@@ -66,12 +66,6 @@ export class Film {
   /** Which triangles are the collecting border, recomputed when the frame moves. */
   #border = null;
   #retract;
-  /** How many facets each facet touches, for `averageFacets`. */
-  #degree = null;
-  /** Ping-pong partner for `averageFacets`. */
-  #avgScratch = null;
-  /** Facet pairs sharing an edge, built once: the topology never changes while a film exists. */
-  #facetPairs = null;
 
   /**
    * @param topology  {positions, pins, tris} from rigs.js. pins[i] >= 0 pins vertex i onto
@@ -343,72 +337,6 @@ export class Film {
    * @param dt   simulated seconds
    * @param rate 1/(um^2 s): lumps gravity, viscosity and the film's channel geometry.
    */
-  /**
-   * Average a per-facet field over the facets that share an edge, `passes` times, into `out`.
-   *
-   * A facet is not a point: it is a patch of film, and what a patch returns to an eye is the sum
-   * of what its parts return -- light adds incoherently. The renderer averages the reflected
-   * bands, not the thickness, and that difference is the whole of the point: averaging thickness
-   * across a fringe leaves a thickness in the middle of it, while averaging what comes back
-   * broadens the fringe and washes a field of fine ones towards silver, which is exactly what a
-   * film a few microns thick does to your eye. The drainage law is left alone.
-   *
-   * @param src     `channels` values per facet, flattened
-   * @param channels 3 for the interference bands, 1 for a scalar field
-   * @param passes  each pass reaches one more ring of touching facets
-   * @param out     destination, the same shape as `src`
-   */
-  averageFacets(src, channels, passes, out) {
-    const n = this.triCount;
-    if (this.#degree === null || this.#degree.length < n) this.#degree = new Float64Array(n);
-    const deg = this.#degree;
-    if (this.#avgScratch === null || this.#avgScratch.length < n * channels) {
-      this.#avgScratch = new Float64Array(n * channels);
-    }
-    const scratch = this.#avgScratch;
-    const pairs = this.#facetNeighbours();
-    for (let i = 0; i < n * channels; i += 1) out[i] = src[i];
-    for (let pass = 0; pass < passes; pass += 1) {
-      const first = pass === 0;
-      if (first) deg.fill(0, 0, n);
-      for (let i = 0; i < n * channels; i += 1) scratch[i] = out[i];
-      for (let k = 0; k < pairs.length; k += 2) {
-        const t0 = pairs[k] * channels;
-        const t1 = pairs[k + 1] * channels;
-        for (let ch = 0; ch < channels; ch += 1) {
-          scratch[t0 + ch] += out[t1 + ch];
-          scratch[t1 + ch] += out[t0 + ch];
-        }
-        if (first) {
-          deg[pairs[k]] += 1;
-          deg[pairs[k + 1]] += 1;
-        }
-      }
-      for (let t = 0; t < n; t += 1) {
-        const w = 1 + deg[t];
-        for (let ch = 0; ch < channels; ch += 1) out[t * channels + ch] = scratch[t * channels + ch] / w;
-      }
-    }
-  }
-
-  /**
-   * Pairs of facets sharing an edge, flat, built once.
-   *
-   * Looking every edge up in the triangle map once per frame found the same answer every frame:
-   * the topology is fixed for as long as a film exists, so the pairs are worth an Int32Array.
-   */
-  #facetNeighbours() {
-    if (this.#facetPairs !== null) return this.#facetPairs;
-    const pairs = [];
-    for (const e of this.edges) {
-      const tris = this.edgeTris.get(e.i * this.n + e.j) ?? EMPTY;
-      if (tris.length < 2) continue;
-      pairs.push(tris[0], tris[1]);
-    }
-    this.#facetPairs = Int32Array.from(pairs);
-    return this.#facetPairs;
-  }
-
   drain(dt, rate) {
     if (rate <= 0) return;
     // Areas come first, because what is conserved is liquid and liquid is thickness times

@@ -48,16 +48,33 @@ const COHERENCE = 4;
  */
 const FILM_GAIN = 0.45;
 /**
- * How far, in rings of touching facets, the reflected bands are averaged before they become colour.
+ * Where inside a facet the film is measured, as barycentric weights: the centroids of
+ * `FRINGE_SUBDIVISION`^2 equal-area sub-triangles.
  *
- * Chosen by looking at the result. Two rings still showed the lattice: a facet is forty pixels
- * across and its neighbour disagreed enough in hue to draw every edge of it. Four takes the sheet
- * smooth while the waist keeps its band; six paled the band away, which is the failure this dial
- * has to avoid as much as the mesh.
+ * A facet on the shipped lattice is 0.26 cm of film, and the interference fringe turns over
+ * every 0.21 um of thickness, so asking one sample what a whole facet reflects asked a smooth
+ * field to be flat over an area where it is not -- and the sheet came back as a checkerboard
+ * one tile per triangle, the most-criticised thing about the picture. Integrating over the
+ * facet's own area is what a pixel does: a fringe finer than the mesh washes towards silver
+ * instead of being drawn as one flat hue, and the gradient of a thick region turns into a
+ * gradient rather than a staircase.
  */
-const PATCH_PASSES = 4;
-/** CSS px each facet is grown by, so the mesh has no hairline where two facets meet. */
-const SEAM = 0.9;
+const FRINGE_SUBDIVISION = 4;
+const FRINGE_SAMPLES = (() => {
+  const n = FRINGE_SUBDIVISION;
+  const at = (i, j) => [(n - i - j) / n, i / n, j / n];
+  const centroid = (tri) => [
+    (tri[0][0] + tri[1][0] + tri[2][0]) / 3,
+    (tri[0][1] + tri[1][1] + tri[2][1]) / 3,
+    (tri[0][2] + tri[1][2] + tri[2][2]) / 3,
+  ];
+  const out = [];
+  for (let i = 0; i < n; i += 1) {
+    for (let j = 0; j + i < n; j += 1) out.push(centroid([at(i, j), at(i + 1, j), at(i, j + 1)]));
+    for (let j = 0; j + i < n - 1; j += 1) out.push(centroid([at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)]));
+  }
+  return out;
+})();
 /** Key light, unit vector in scene space: high, to the left, slightly towards the viewer. */
 const KEY = normalize([-0.42, -0.62, 0.66]);
 function normalize(v) {
@@ -76,7 +93,6 @@ export class Painter {
 
   /** The three interference bands each facet reflects, before and after the patch average. */
   #band = new Float64Array(0);
-  #bandAvg = new Float64Array(0);
   /** Twice the area of each facet: the weight it carries in the vertex gathers. */
   #fw = new Float64Array(0);
 
@@ -101,6 +117,11 @@ export class Painter {
   /** Patch colour gathered at the vertices, so a facet can be filled with a ramp. */
   #vband = new Float64Array(0);
   #vw = new Float64Array(0);
+  /** Liquid thickness gathered at the vertices, so a facet can be integrated over its area. */
+  #vth = new Float64Array(0);
+  #vthw = new Float64Array(0);
+  /** Scratch for one sub-facet evaluation of the three bands. */
+  #sampleBand = new Float64Array(3);
 
   /** Per-facet lighting a colour ramp cannot carry: key, sheen lift, bare-dielectric body. */
   #par = new Float64Array(0);
@@ -246,8 +267,14 @@ export class Painter {
     // their shared edge instead of summing it, and the missing quarter is a dark hairline along
     // every edge of the mesh. Adding closes that for free -- and then three sheets where the film
     // turns to meet the wire landed on one pixel and clipped it to a white blob with the mesh's
-    // teeth in it. SEAM below closes the hairline instead, geometrically, and the blend goes back
-    // to being the physics.
+    // teeth in it.
+    //
+    // The hairline is not closed by moving geometry either, which is what was tried here: growing
+    // every facet by a fraction of a pixel makes neighbours overlap, and the strip they overlap
+    // gets painted twice, so the whole lattice comes back as a bright grid -- the loudest thing
+    // on the sheet at 1280x800 on chromium 153. It is closed by making the two facets agree: a
+    // facet's colour is gathered onto its corners from the facets around it, so a half-pixel of
+    // missing coverage along their shared edge has nothing to disagree about and no line to draw.
     ctx.globalCompositeOperation = 'source-over';
     if (scene.film.alive) this.#film(ctx, scene, cam, 0);
     else this.#retract(ctx, scene, cam);
@@ -281,15 +308,18 @@ export class Painter {
       this.#order = new Int32Array(nT);
       this.#par = new Float64Array(nT * 3);
       this.#band = new Float64Array(nT * 3);
-      this.#bandAvg = new Float64Array(nT * 3);
       this.#fw = new Float64Array(nT);
     }
     if (this.#vnorm.length < f.n * 3) this.#vnorm = new Float64Array(f.n * 3);
     if (this.#vband.length < f.n * 3) this.#vband = new Float64Array(f.n * 3);
     if (this.#vw.length < f.n) this.#vw = new Float64Array(f.n);
+    if (this.#vth.length < f.n) this.#vth = new Float64Array(f.n);
+    if (this.#vthw.length < f.n) this.#vthw = new Float64Array(f.n);
     this.#vnorm.fill(0, 0, f.n * 3);
     this.#vband.fill(0, 0, f.n * 3);
     this.#vw.fill(0, 0, f.n);
+    this.#vth.fill(0, 0, f.n);
+    this.#vthw.fill(0, 0, f.n);
     const pts = this.#pts;
     const s = this.#scratch;
     this.#lastTris = f.tris;
@@ -315,11 +345,22 @@ export class Painter {
       const nz = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[c] - p[a]);
       const w = Math.hypot(nx, ny, nz);
       this.#fw[t] = w;
+      const th = f.thickness[t];
       for (const i of [a, b, c]) {
         this.#vnorm[i] += nx;
         this.#vnorm[i + 1] += ny;
         this.#vnorm[i + 2] += nz;
+        this.#vth[i / 3] += th * w;
+        this.#vthw[i / 3] += w;
       }
+    }
+
+    // A vertex's thickness is the area-weighted mean of the facets touching it, finished before
+    // any facet reads it back: the field is stored per facet, and integrating across a facet
+    // needs it at the corners for the interpolation to be the smooth thing it already is.
+    for (let i = 0; i < f.n; i += 1) {
+      const w = this.#vthw[i];
+      this.#vth[i] = w > 0 ? this.#vth[i] / w : 0;
     }
 
     // Light every facet and reflect the three bands off it, before any of it is averaged: the
@@ -369,16 +410,36 @@ export class Painter {
       this.#par[lq] = lit;
       this.#par[lq + 1] = lift;
       this.#par[lq + 2] = body;
-      this.#tint(f.thickness[t], cosInc, this.#band, t * 3);
+      // What this facet reflects is the integral of the film's response over its own area, with
+      // thickness interpolated linearly between the corners. Averaging the *light*, not the
+      // thickness, is the point: the fringes that fit inside a facet have to wash out the way
+      // they wash out on a real film, and averaging thickness first would erase them instead.
+      const ta = this.#vth[a / 3];
+      const tb = this.#vth[b / 3];
+      const tc = this.#vth[c / 3];
+      const o = t * 3;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      for (let k = 0; k < FRINGE_SAMPLES.length; k += 1) {
+        const w = FRINGE_SAMPLES[k];
+        this.#tint(w[0] * ta + w[1] * tb + w[2] * tc, cosInc, this.#sampleBand, 0);
+        sr += this.#sampleBand[0];
+        sg += this.#sampleBand[1];
+        sb += this.#sampleBand[2];
+      }
+      const inv = 1 / FRINGE_SAMPLES.length;
+      this.#band[o] = sr * inv;
+      this.#band[o + 1] = sg * inv;
+      this.#band[o + 2] = sb * inv;
     }
 
-    // What leaves the sheet is the patch average of what it reflected. A facet is 0.26 cm across,
-    // and across that the interference phase turns over: sampling it once per facet and stopping
-    // there aliased the sheet into a magenta-and-green checkerboard at the mesh scale, which is
-    // nothing a film ever looks like. Averaging the *bands* -- light, incoherently -- broadens a
-    // fringe instead of stepping on it, and washes a field of fine ones towards silver.
-    f.averageFacets(this.#band, 3, PATCH_PASSES, this.#bandAvg);
-    const bandAvg = this.#bandAvg;
+    // What a facet returns is already the sum of what its parts return: the loop above evaluated
+    // the bands at sixteen points inside it and added them -- light, incoherently, because that is
+    // what broadens a fringe instead of stepping on it. Nothing is averaged across *neighbours*
+    // after that. That blur was standing in for the integration, and paying for it took the band
+    // structure with it: where both were on, the sheet was smooth and the hues were mud.
+    const band = this.#band;
     for (let t = 0; t < nT; t += 1) {
       const a = f.tris[3 * t];
       const b = f.tris[3 * t + 1];
@@ -388,7 +449,7 @@ export class Painter {
       const q = t * 4;
       const lq = t * 3;
       for (let k = 0; k < 3; k += 1) {
-        const v = bandAvg[o + k] * w;
+        const v = band[o + k] * w;
         this.#vband[a * 3 + k] += v;
         this.#vband[b * 3 + k] += v;
         this.#vband[c * 3 + k] += v;
@@ -396,7 +457,7 @@ export class Painter {
       this.#vw[a] += w;
       this.#vw[b] += w;
       this.#vw[c] += w;
-      this.#colour(bandAvg, o, this.#par[lq], this.#par[lq + 1], this.#par[lq + 2], offset, this.#rgba, q);
+      this.#colour(band, o, this.#par[lq], this.#par[lq + 1], this.#par[lq + 2], offset, this.#rgba, q);
     }
 
     const depth = this.#depth;
@@ -478,36 +539,19 @@ export class Painter {
   }
 
   /**
-   * Fill one facet, grown by SEAM on every side.
+   * Fill one facet exactly between its own corners.
    *
-   * Growing it makes neighbours overlap rather than meet: coverage that would have multiplied to
-   * three quarters of the light along a shared edge is now over-covered, and the hairline that
-   * used to draw the whole lattice is gone. The growth is a fraction of a pixel against a facet
-   * forty across, so no band moves by a visible amount to buy it.
+   * Exact, not grown: see the note on `source-over` above. The same path draws the film's own
+   * silhouette, so growth would also stand the outline off from the wire it hangs on.
    */
   #tri(ctx, pts, a, b, c, style) {
-    const ax = pts[a], ay = pts[a + 1];
-    const bx = pts[b], by = pts[b + 1];
-    const cx = pts[c], cy = pts[c + 1];
-    const gx = (ax + bx + cx) / 3;
-    const gy = (ay + by + cy) / 3;
     ctx.beginPath();
-    ctx.moveTo(...this.#grown(ax, ay, gx, gy));
-    ctx.lineTo(...this.#grown(bx, by, gx, gy));
-    ctx.lineTo(...this.#grown(cx, cy, gx, gy));
+    ctx.moveTo(pts[a], pts[a + 1]);
+    ctx.lineTo(pts[b], pts[b + 1]);
+    ctx.lineTo(pts[c], pts[c + 1]);
     ctx.closePath();
     ctx.fillStyle = style;
     ctx.fill();
-  }
-
-  /** A vertex pushed directly away from its facet's centre, so every edge stands off by SEAM. */
-  #grown(x, y, gx, gy) {
-    const dx = x - gx;
-    const dy = y - gy;
-    const m = Math.hypot(dx, dy);
-    if (m < 1e-6) return [x, y];
-    const k = (m + SEAM * 2) / m;
-    return [gx + dx * k, gy + dy * k];
   }
 
   #retract(ctx, scene, cam) {

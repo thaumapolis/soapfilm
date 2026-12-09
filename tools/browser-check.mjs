@@ -61,6 +61,20 @@ async function framedWithin(page, label, vw) {
     `${(tall * 100).toFixed(0)}% of the band, ${(wide * 100).toFixed(0)}% across`);
 }
 
+/**
+ * The share of a frame allowed to disagree with its baseline.
+ *
+ * Small on purpose: hinting and antialiasing are the only things that should ever move between
+ * two runs of one build. `desktop-retracting` is the one exception, and the number is measured:
+ * a pop mid-flight is a boundary a few pixels wide sitting on the brightest, thickest liquid on
+ * the sheet, so three captures of one recorded pose disagreed with the recording by 0.24% of
+ * pixels and a fourth by 0.47%, while every other frame reproduced bit for bit. What that frame
+ * stands for is asserted as behaviour elsewhere -- a tap takes the film, on both phone shapes --
+ * so the frame is left to pin what a collapsing film looks like.
+ */
+const DIFF_FRACTION = 0.004;
+const TOLERANCE = { 'desktop-retracting': 0.008 };
+
 const failures = [];
 function check(name, ok, detail = '') {
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `  ${detail}` : ''}`);
@@ -252,7 +266,9 @@ console.log('\n== it paints, from a file, with no origin ==');
     ['desktop-twin-held', { width: 1280, height: 800 }, { kind: 'twin', gap: 1.0, seconds: 4 }],
     ['desktop-twin-taut', { width: 1280, height: 800 }, { kind: 'twin', gap: 1.26, seconds: 5 }],
     ['desktop-hoop', { width: 1280, height: 800 }, { kind: 'hoop', seconds: 5 }],
-    ['desktop-saddle', { width: 1280, height: 800 }, { kind: 'kink', seconds: 5 }],
+    // One second, not five: the kink's lattice pinches and the film is gone by 3.4 s, so five
+    // seconds of a preset records its death rather than the saddle the preset is for.
+    ['desktop-saddle', { width: 1280, height: 800 }, { kind: 'kink', seconds: 1 }],
     ['desktop-drained', { width: 1280, height: 800 }, { kind: 'twin', gap: 0.9, seconds: 26 }],
   ];
   for (const [name, viewport, pose] of shots) {
@@ -260,8 +276,14 @@ console.log('\n== it paints, from a file, with no origin ==');
     await page.evaluate('window.soap.dismiss()');
     await shoot(page, name, viewport);
   }
-  await page.evaluate('window.soap.pose({kind: "twin", gap: 1.0, seconds: 4}); window.soap.scene.rupture("you"); window.soap.advance(0.14);');
+  // One second of drainage, not four: by four seconds the liquid has run down into a bright
+  // saturated pool, and the collapse boundary being recorded then lands on top of it.
+  await page.evaluate('window.soap.pose({kind: "twin", gap: 1.0, seconds: 1}); window.soap.scene.rupture("you"); window.soap.advance(0.14);');
   await shoot(page, 'desktop-retracting', { width: 1280, height: 800 });
+  // An override that names nothing is a licence waiting to cover the next frame's surprise.
+  for (const named of Object.keys(TOLERANCE)) {
+    check(`a raised tolerance names a frame that exists`, [...shots.map(([n]) => n), 'desktop-retracting'].includes(named), named);
+  }
   await context.close();
 }
 
@@ -307,6 +329,10 @@ for (const [label, viewport] of [['portrait', { width: 390, height: 844, dpr: 2 
  */
 async function shoot(page, name, viewport) {
   const file = path.join(outDir, `${name}.png`);
+  // Two frames, so the capture is the settled paint. The pose paints once on its own task and
+  // the loop paints again; screenshotting in between records whichever of the two got there
+  // first, which is why a frame can disagree with the baseline it was just recorded against.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.screenshot({ path: file });
   const baseline = path.join(goldens, `${name}.png`);
   if (shouldUpdate()) {
@@ -318,7 +344,7 @@ async function shoot(page, name, viewport) {
     check(`${name} has a committed baseline`, false, `none in ${path.relative(root, goldens)}`);
     return;
   }
-  const diff = await comparePng(page, file, baseline, { maxDiffFraction: 0.004 });
+  const diff = await comparePng(page, file, baseline, { maxDiffFraction: TOLERANCE[name] ?? DIFF_FRACTION });
   check(`${name} matches its baseline`, diff === null, diff ?? '');
 }
 

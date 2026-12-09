@@ -211,7 +211,7 @@ function tick(now) {
     scene.pop.reported = true;
     popped(scene.pop.why);
   }
-  painter.frame(scene, view, { hint: hintRing && scene.kind === 'twin' ? 1 : null });
+  paint();
   if (running) {
     chipClock += dt;
     if (chipClock > 0.16) {
@@ -224,6 +224,18 @@ function tick(now) {
     }
   }
   requestAnimationFrame(tick);
+}
+
+/**
+ * Paint one frame with whatever affordance the page currently owes the visitor.
+ *
+ * One function because `advance` and `tick` used to call `painter.frame` with different `fx`: the
+ * loop passed the ring to mark as draggable and the pose pass passed nothing, so whether a golden
+ * showed the pull hint was decided by whether an animation frame had landed between the pose and
+ * the screenshot. A baseline may record a state; it may not record scheduling.
+ */
+function paint() {
+  painter.frame(scene, view, { hint: hintRing && scene.kind === 'twin' ? 1 : null });
 }
 
 function readout() {
@@ -377,7 +389,7 @@ requestAnimationFrame(tick);
  */
 function advance(seconds) {
   for (let i = 0; i < Math.round(seconds / (1 / 60)); i += 1) scene.step(1 / 60);
-  painter.frame(scene, view, {});
+  paint();
   // The chips are part of what a check observes, so they are written from the same model in the
   // same call. Waiting for the next rAF left the chip one relaxation behind the number it quotes.
   readout();
