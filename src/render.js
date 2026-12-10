@@ -91,32 +91,36 @@ export class Painter {
   #fw = new Float64Array(0);
 
   /**
-   * The film is painted into a buffer at half the device resolution and blitted up.
+   * The film is painted into a buffer below the device resolution and blitted up.
    *
-   * Two reasons, one of them a gain. A facet is about fifteen pixels across and each one carries
-   * a slightly different hue, which the eye reads as a mesh however gently the field is shaded;
-   * the bilinear blow-up is what a film of that softness actually looks like. And the sheet is
-   * the only thing in the scene without an edge to land on, so quartering its pixels costs the
-   * picture nothing while the wire, the annotations and the pop stay drawn at full resolution.
-   * A blur travels with the blow-up, because bilinear alone leaves the tile boundaries as a
-   * spiderweb -- which is all the contrast a near-uniform disc has left to show.
+   * Two reasons. Each facet carries a slightly different hue and the eye reads that as a mesh,
+   * however gently the field is shaded, while the fringes on a real sheet are a fraction of a
+   * millimetre apart -- far finer than the 0.26 cm cell here, so resampling below the field's own
+   * resolution hides nothing the lattice was entitled to claim. And the sheet is the only thing in
+   * the scene without an edge to land on: the wire, the annotations and the pop's rim stay at full
+   * resolution. A blur travels with the blow-up, because bilinear alone leaves the tile boundaries
+   * as a spiderweb -- which is all the contrast a near-uniform disc has left to show.
    */
   #soft = null;
   #softCtx = null;
   /** Whether this canvas honours a filter, which is what makes the blow-up read as a surface. */
   #softBlur = true;
   /**
-   * Resolution the sheet is painted at, relative to the device, and the blur that travels with it.
+   * How far below, and how blurred -- chosen from pictures, and the *pair* is what matters.
    *
-   * Chosen from pictures, not from an argument. At half scale with an 8 px blur the lattice was
-   * gone and so was the film: everything came out as frosted glass, because a blur that wide is
-   * doing the work the field should be doing. Full scale with 1 px keeps the edge where the sheet
-   * meets the wire, which is the only hard edge a film has, and hides the antialias hairline
-   * between facets. Drawing the sheet costs 23 ms of a frame in software rasterisation either
-   * way, because that cost is the area blended and not how it is sliced.
+   * Full scale with 1 px keeps every hard edge and shows a diamond quilt straight through the
+   * colour. Half scale with the 8 px blur tried before is frosted glass. Half scale with 2 px is
+   * where the quilt goes and the bands stay. The judgement that settled on full scale had moved
+   * both knobs at once, which is why it took a grid to see that the quilt belonged to the scale.
+   *
+   * Cheaper as well, though only just: 30.5 ms per painted frame against 33.5 on the two rings and
+   * 24.6 against 25.7 on the hoop, headless software rasterisation at 1280x800 on chromium 153.
+   * Half the blit area buys nine percent because a frame is mostly the facet shade and sort pass,
+   * not the blit -- the old comment here claimed the cost could not move at all, and both halves
+   * of that claim were wrong.
    */
-  #softScale = 1;
-  #softBlurPx = 1;
+  #softScale = 0.5;
+  #softBlurPx = 2;
 
   /** Area-weighted normals gathered at the vertices, so the surface is shaded smooth. */
   #vnorm = new Float64Array(0);
