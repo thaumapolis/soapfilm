@@ -65,7 +65,6 @@ export class Film {
   #lastArea = null;
   /** Which triangles are the collecting border, recomputed when the frame moves. */
   #border = null;
-  #retract;
 
   /**
    * @param topology  {positions, pins, tris} from rigs.js. pins[i] >= 0 pins vertex i onto
@@ -592,36 +591,6 @@ export class Film {
     out[1] = p[3 * best + 1];
     out[2] = p[3 * best + 2];
     return out;
-  }
-
-  /**
-   * For every vertex, the boundary vertex a retraction would run back to. Breadth-first
-   * from the pinned ring over the edge list: the film tears at one point and the holes
-   * widen along the surface, so the path along the mesh is what decides the shape of a
-   * film vanishing, not the straight-line distance through the air.
-   */
-  retractTargets() {
-    if (this.#retract !== undefined) return this.#retract;
-    const near = new Int32Array(this.n).fill(-1);
-    const queue = [];
-    for (let i = 0; i < this.n; i += 1) {
-      if (this.pins[i] >= 0) {
-        near[i] = i;
-        queue.push(i);
-      }
-    }
-    for (let head = 0; head < queue.length; head += 1) {
-      const i = queue[head];
-      for (const e of this.adj[i]) {
-        const j = this.edges[e].i === i ? this.edges[e].j : this.edges[e].i;
-        if (near[j] === -1) {
-          near[j] = near[i];
-          queue.push(j);
-        }
-      }
-    }
-    this.#retract = near;
-    return near;
   }
 
   minThickness() {

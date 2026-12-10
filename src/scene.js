@@ -11,6 +11,7 @@
  */
 import { Film } from './film.js';
 import { hoopRig, twinRingsRig, kinkRig, SEGMENTS } from './rigs.js';
+import { arrivalTimes, nearestTriangle, rimSpeed, vertexArrivals } from './rupture.js';
 
 /**
  * Two equal rings lose the catenoid at a separation of 1.3254 radii -- the classical
@@ -203,7 +204,32 @@ export class Scene {
     const spot = why === 'no surface'
       ? this.film.neckPoint(this.rig.axis, at)
       : this.film.thinnestCentroid(at);
-    this.pop = { why, t: 0, reported: false, at: spot === null ? [0, 0, 0] : at.slice() };
+    // Both helpers fill `at` and hand it back, and `neckPoint` answers null when the frame has no
+    // axis to search along. Neither one names a triangle, which is why the seed is looked up here
+    // rather than assumed to be what `spot` is.
+    const point = spot === null ? [0, 0, 0] : spot;
+    const seed = nearestTriangle(this.film, point);
+    // The whole sheet's worth of arrival times is fixed the moment it goes -- thickness is frozen
+    // from here -- so the field is built once and every frame afterwards only asks which
+    // triangles it has passed.
+    const arrival = arrivalTimes(this.film, point, seed);
+    let whole = 0;
+    for (let t = 0; t < arrival.length; t += 1) {
+      if (arrival[t] > whole) whole = arrival[t];
+    }
+    this.pop = {
+      why,
+      t: 0,
+      reported: false,
+      at: point,
+      arrival,
+      // The facet field is constant per facet, and a threshold on it cuts the lattice rather than
+      // the film; this is the same field read back onto the vertices, which is what makes the rim
+      // sweep instead of hop. Fixed here because nothing moves after the pop.
+      vertexArrival: vertexArrivals(this.film, arrival),
+      whole,
+      speed: rimSpeed(this.film.thickness[seed]),
+    };
   }
 
   /** Re-wet: the film that is there gets its liquid back, the film that went comes back. */

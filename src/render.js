@@ -15,6 +15,7 @@
  */
 
 import { buildTable, encode, sample } from './spectrum.js';
+import { holeRegion } from './rupture.js';
 
 /** Refractive index of soapy water, which is what sets the optical path. */
 const N_FILM = 1.33;
@@ -34,6 +35,12 @@ const FILM_GAIN = 0.45;
 
 /** How many midpoints a facet is drawn with. Slot order for the four sub-facets' corners. */
 const FILL_SUBDIV = 1;
+/** Width in CSS pixels, and colour: wide cold glow under a hairline core. */
+const RIM_STROKES = [
+  [4.5, 'rgba(150,214,240,0.16)'],
+  [1.6, 'rgba(236,251,255,0.92)'],
+];
+
 const MIDPOINTS = [[3, 0, 1], [4, 1, 2], [5, 2, 0]];
 /**
  * Where inside a facet the film is measured, as barycentric weights: the centroids of
@@ -162,6 +169,7 @@ export class Painter {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const cam = this.#camera(view);
     this.#background(ctx, cam);
+    this.#holeAt(scene);
     if (scene.film.alive || scene.pop !== null) {
       this.#filmSoft(scene, cam);
       if (this.#softBlur) {
@@ -172,7 +180,10 @@ export class Painter {
         ctx.drawImage(this.#soft, 0, 0, this.w, this.h);
       }
     }
-    if (!scene.film.alive && scene.pop !== null) this.#popFlash(ctx, scene, cam);
+    if (!scene.film.alive && scene.pop !== null) {
+      this.#popFlash(ctx, scene, cam);
+      this.#rim(ctx, scene, cam);
+    }
     this.#wires(ctx, scene, cam, fx.hint ?? null);
     this.#vignette(ctx);
   }
@@ -285,9 +296,10 @@ export class Painter {
     // facet's colour is gathered onto its corners from the facets around it, so a half-pixel of
     // missing coverage along their shared edge has nothing to disagree about and no line to draw.
     ctx.globalCompositeOperation = 'source-over';
-    if (scene.film.alive) this.#film(ctx, scene, cam, 0);
-    else this.#retract(ctx, scene, cam);
-    ctx.globalCompositeOperation = 'source-over';
+    // Each facet the rim is standing in trims itself, which is what lets this one pass do the whole
+    // sheet: a facet that is half gone is painted with its own colour and clipped to the half the
+    // rim has not taken. See `holeRegion` for why the trim cannot be done to the finished picture.
+    this.#film(ctx, scene, cam, 0);
   }
 
   /**
@@ -310,6 +322,8 @@ export class Painter {
     const f = scene.film;
     const p = f.pos;
     const nT = f.triCount;
+    const gone = this.#gone;
+    const keep = this.#hole === null ? null : this.#hole.keep;
     if (this.#pts.length < f.n * 3) this.#pts = new Float64Array(f.n * 3);
     if (this.#depth.length < nT) {
       this.#depth = new Float64Array(nT);
@@ -334,6 +348,7 @@ export class Painter {
     const s = this.#scratch;
     this.#lastTris = f.tris;
     this.#lastTriN = nT;
+    this.#lastGone = gone;
     for (let i = 0; i < f.n; i += 1) {
       this.#project(cam, p[3 * i], p[3 * i + 1], p[3 * i + 2], s);
       pts[3 * i] = s[0];
@@ -344,12 +359,19 @@ export class Painter {
     // Gather the normals. The cross product is left unnormalised because its length is twice the
     // facet's area, which is the weight a vertex normal should give that facet -- and the same
     // weight averages its colour, so a vertex sitting on three tiny facets is not told it is thick.
+    // `nP` is how many facets are still there, which is not `nT` while a hole is open. The
+    // buffers are sized and reused across frames and across presets, so the count that the sort
+    // and the paint loop use has to come from this pass rather than from either array -- the
+    // stale-tail bug at `order.subarray` below is exactly what happens when it does not.
+    let nP = 0;
     for (let t = 0; t < nT; t += 1) {
+      if (gone !== null && gone[t] === 1) continue;
       const a = f.tris[3 * t] * 3;
       const b = f.tris[3 * t + 1] * 3;
       const c = f.tris[3 * t + 2] * 3;
-      this.#depth[t] = (pts[a + 2] + pts[b + 2] + pts[c + 2]) / 3;
-      this.#order[t] = t;
+      this.#depth[nP] = (pts[a + 2] + pts[b + 2] + pts[c + 2]) / 3;
+      this.#order[nP] = t;
+      nP += 1;
       const nx = (p[b + 1] - p[a + 1]) * (p[c + 2] - p[a + 2]) - (p[b + 2] - p[a + 2]) * (p[c + 1] - p[a + 1]);
       const ny = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2]);
       const nz = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[c] - p[a]);
@@ -499,11 +521,11 @@ export class Painter {
     // switch, which is what pooled bright mint with the mesh's teeth along its edge along the
     // bottom of every hoop. `t >= nT` did not catch that: a stale slot holds a facet index of the
     // *old* count, and most of those are perfectly legal indices now.
-    const order = this.#order.subarray(0, nT);
+    const order = this.#order.subarray(0, nP);
     order.sort((x, y) => depth[y] - depth[x]);
     const fx = this.#fillXY;
     const fl = this.#fillLin;
-    for (let k = 0; k < nT; k += 1) {
+    for (let k = 0; k < nP; k += 1) {
       const t = order[k];
       const a = f.tris[3 * t];
       const b = f.tris[3 * t + 1];
@@ -517,8 +539,26 @@ export class Painter {
       this.#vertex(a, offset, fl, 0);
       this.#vertex(b, offset, fl, 4);
       this.#vertex(c, offset, fl, 8);
+      // The rim is standing in this one, so it is drawn as far as the rim and no further. The clip
+      // goes here rather than over the finished sheet because the film is one surface folded in
+      // front of itself: erase the composite and the far side's rim takes a bite out of the near
+      // side wherever the two share a pixel, in straight lattice lines instead of the film's curve.
+      const cut = keep === null ? undefined : keep.get(t);
+      if (cut !== undefined) {
+        ctx.save();
+        ctx.beginPath();
+        this.#project(cam, cut[0], cut[1], cut[2], s);
+        ctx.moveTo(s[0], s[1]);
+        for (let q = 3; q < cut.length; q += 3) {
+          this.#project(cam, cut[q], cut[q + 1], cut[q + 2], s);
+          ctx.lineTo(s[0], s[1]);
+        }
+        ctx.closePath();
+        ctx.clip();
+      }
       if (FILL_SUBDIV === 0) {
         this.#facet(ctx, fx, fl, 0, 1, 2);
+        if (cut !== undefined) ctx.restore();
         continue;
       }
       // One round of midpoint subdivision, in linear light. A facet is forty pixels across on
@@ -540,6 +580,7 @@ export class Painter {
       this.#facet(ctx, fx, fl, 3, 1, 4);
       this.#facet(ctx, fx, fl, 5, 4, 2);
       this.#facet(ctx, fx, fl, 3, 4, 5);
+      if (cut !== undefined) ctx.restore();
     }
   }
 
@@ -649,26 +690,50 @@ export class Painter {
     ctx.fill();
   }
 
-  #retract(ctx, scene, cam) {
-    const f = scene.film;
-    const near = f.retractTargets();
-    const p = f.pos;
-    // A film empties itself at the Taylor-Culick speed, about eight metres a second for a
-    // micrometre sheet: a 3 cm film is gone in roughly four milliseconds. The page plays
-    // that back a hundred times slower and says so on screen, rather than inventing a
-    // gentler way for it to die.
-    const k = Math.min(1, (scene.pop.t / 0.4) ** 0.7);
-    const draw = this.#retractPos ?? (this.#retractPos = new Float64Array(f.n * 3));
-    for (let i = 0; i < f.n; i += 1) {
-      const j = near[i] >= 0 ? near[i] : i;
-      draw[3 * i] = p[3 * i] + (p[3 * j] - p[3 * i]) * k;
-      draw[3 * i + 1] = p[3 * i + 1] + (p[3 * j + 1] - p[3 * i + 1]) * k;
-      draw[3 * i + 2] = p[3 * i + 2] + (p[3 * j + 2] - p[3 * i + 2]) * k;
+  /**
+   * Where the rim is this frame: which facets it has cleared, the outlines it has trimmed, the chords.
+   *
+   * Null while the film is intact, which is every frame but the second or so of a burst.
+   */
+  #holeAt(scene) {
+    const pop = scene.pop;
+    if (pop === null) {
+      this.#hole = null;
+      this.#gone = null;
+      return;
     }
-    const saved = f.pos;
-    f.pos = draw;
-    this.#film(ctx, scene, cam, 0.10 * (1 - k));
-    f.pos = saved;
+    this.#hole = holeRegion(scene.film, pop.vertexArrival, pop.t);
+    this.#gone = this.#hole.gone;
+  }
+
+  /**
+   * The free rim: the liquid the sheet has retracted into, drawn along the level set.
+   *
+   * Full resolution, not the soft sheet, for the same reason the wire is: it is a line rather
+   * than a surface, and at a few tens of micrometres across there is nothing for a blur to keep.
+   * Two strokes -- a wide cold glow and a hairline core -- because the rim is the brightest thing
+   * in a bursting film and a single translucent line reads as a scratch.
+   */
+  #rim(ctx, scene, cam) {
+    const hole = this.#hole;
+    if (hole === null || hole.rim.length === 0) return;
+    const s = this.#scratch;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const [width, style] of RIM_STROKES) {
+      ctx.beginPath();
+      for (let k = 0; k < hole.rim.length; k += 6) {
+        this.#project(cam, hole.rim[k], hole.rim[k + 1], hole.rim[k + 2], s);
+        ctx.moveTo(s[0], s[1]);
+        this.#project(cam, hole.rim[k + 3], hole.rim[k + 4], hole.rim[k + 5], s);
+        ctx.lineTo(s[0], s[1]);
+      }
+      ctx.lineWidth = width;
+      ctx.strokeStyle = style;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   #popFlash(ctx, scene, cam) {
@@ -777,7 +842,9 @@ export class Painter {
    *  midpoints, in the slot order `MIDPOINTS` writes. */
   #fillXY = new Float64Array(12);
   #fillLin = new Float64Array(24);
-  #retractPos;
+  #gone = null;
+  #lastGone = null;
+  #hole = null;
   #lastTris = null;
   #lastTriN = 0;
 
@@ -790,6 +857,20 @@ export class Painter {
    * off at the top, because a hoop close to the eye is not the size the orthographic picture of
    * it says it is.
    */
+  /**
+   * Where a point of the scene lands on screen, in CSS pixels from the canvas corner.
+   *
+   * The page's own hit test is asked in viewport coordinates and the canvas is `position: fixed`
+   * over the whole viewport, so this answers in the same numbers a pointer event carries. It is
+   * also what lets a check ask where the pop happened instead of guessing at the middle.
+   */
+  project(view, at) {
+    const cam = this.#camera(view);
+    const out = [0, 0, 0];
+    this.#project(cam, at[0], at[1], at[2], out);
+    return [out[0], out[1]];
+  }
+
   screenBox(view, scene) {
     const cam = this.#camera(view);
     const out = [0, 0, 0];
@@ -830,7 +911,9 @@ export class Painter {
     const tris = this.#lastTris;
     if (tris === null) return false;
     const pts = this.#pts;
+    const gone = this.#lastGone;
     for (let t = 0; t < this.#lastTriN; t += 1) {
+      if (gone !== null && gone[t] === 1) continue;
       const a = tris[3 * t] * 3;
       const b = tris[3 * t + 1] * 3;
       const c = tris[3 * t + 2] * 3;

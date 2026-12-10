@@ -253,6 +253,49 @@ console.log('\n== it paints, from a file, with no origin ==');
   check('a hard lean starves it, and says which one it is', !hard.alive && hard.why === 'drained',
     `alive ${hard.alive} why ${hard.why}`);
 
+  console.log('\n== and what it leaves behind is a hole ==');
+  await page.evaluate('window.soap.pause(); window.soap.pose({kind: "twin", gap: 1.0, seconds: 2});');
+  // The hit test answers in viewport pixels from the triangles that were actually painted, so this
+  // asks the question a finger asks: is there film where I am tapping? A mesh that shrank instead
+  // of opening a hole would answer "yes" in the middle, which is the whole difference.
+  const hole = await page.evaluate(`(() => {
+    const s = window.soap.scene;
+    const f = s.film;
+    s.rupture('you');
+    window.soap.advance(0.5 * s.pop.whole);
+    const pop = s.pop;
+    const popAt = window.soap.project(pop.at);
+    let far = null;
+    let farD = -1;
+    for (let t = 0; t < f.triCount; t += 1) {
+      if (pop.arrival[t] <= pop.t) continue;
+      const c = [0, 1, 2].map((k) => (f.pos[3 * f.tris[3 * t] + k]
+        + f.pos[3 * f.tris[3 * t + 1] + k] + f.pos[3 * f.tris[3 * t + 2] + k]) / 3);
+      const d = Math.hypot(c[0] - pop.at[0], c[1] - pop.at[1], c[2] - pop.at[2]);
+      if (d > farD) { farD = d; far = window.soap.project(c); }
+    }
+    const onGone = window.soap.painter.hitFilm(popAt[0], popAt[1]);
+    const onAlive = far === null ? null : window.soap.painter.hitFilm(far[0], far[1]);
+    window.soap.advance(pop.whole);
+    const afterGone = far === null ? null : window.soap.painter.hitFilm(far[0], far[1]);
+    return { onGone, onAlive, afterGone, speed: pop.speed, whole: pop.whole, at: popAt };
+  })()`);
+  check('there is nothing to tap where the film was tapped', hole.onGone === false,
+    `hit test at the pop answers ${hole.onGone}`);
+  check('and the film the rim has not reached still answers a tap', hole.onAlive === true,
+    `the farthest surviving facet answers ${hole.onAlive}`);
+  check('once the rim has crossed it all, nothing answers', hole.afterGone === false,
+    `the same point answers ${hole.afterGone} after ${hole.whole.toFixed(2)} s`);
+  check('the speed the page will print is a measured one',
+    Number.isFinite(hole.speed) && hole.speed > 1 && hole.speed < 30,
+    `${hole.speed.toFixed(2)} m/s over ${hole.whole.toFixed(2)} s of playback`);
+  await page.evaluate('window.soap.resume()');
+  await page.waitForTimeout(1400);
+  const said = await page.evaluate('document.querySelector("#note").innerText');
+  check('and the page says what a hole is, in the same breath as the number',
+    /Taylor/.test(said) && /\bm\/s\b/.test(said), said.replace(/\s+/g, ' ').slice(0, 78));
+  await page.evaluate('window.soap.pause()');
+
   console.log('\n== dipping puts it back ==');
   await page.click('#dip');
   const wet = await page.evaluate('window.soap.scene.metrics()');
@@ -278,7 +321,9 @@ console.log('\n== it paints, from a file, with no origin ==');
   }
   // One second of drainage, not four: by four seconds the liquid has run down into a bright
   // saturated pool, and the collapse boundary being recorded then lands on top of it.
-  await page.evaluate('window.soap.pose({kind: "twin", gap: 1.0, seconds: 1}); window.soap.scene.rupture("you"); window.soap.advance(0.14);');
+  // Halfway through *this* pop, whichever preset is on the stand: the field's own length is what
+  // makes the frame show a hole rather than the moment before one or the emptiness after it.
+  await page.evaluate('window.soap.pose({kind: "twin", gap: 1.0, seconds: 1}); window.soap.scene.rupture("you"); window.soap.advance(0.55 * window.soap.scene.pop.whole);');
   await shoot(page, 'desktop-retracting', { width: 1280, height: 800 });
   // An override that names nothing is a licence waiting to cover the next frame's surprise.
   for (const named of Object.keys(TOLERANCE)) {

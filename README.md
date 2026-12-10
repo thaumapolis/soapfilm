@@ -24,7 +24,7 @@ So the bands are not decoration. Where the film is 0.03 µm thick it returns alm
 - **TILT** — leans the top hoop. This is the dial that changes the boundary rather than the size of it, and the film answers with a different surface and a different waist.
 - **two rings / hoop / bent wire** — the catenoid; a flat disc on one hoop; a saddle forced out of its plane by a wire that is not planar.
 - **Dip** — put the water back, at the 0.75 µm a film is when it comes out of the dish.
-- **Pop**, or **tap the film** — a hole appears and runs. A film empties itself at the Taylor–Culick speed, about 8 m/s, so a 3 cm film is gone in roughly four milliseconds; the page plays that back a hundred times slower and says so, rather than inventing a gentler way for it to die.
+- **Pop**, or **tap the film** — a hole opens at the thinnest patch and its edge runs out across the sheet at the Taylor–Culick speed `√(γ/ρh)`, which the page measures at **7–8.5 m/s** depending on how much liquid the film has left where it went. The bright line is that edge: the water the sheet has pulled itself into. A 3 cm disc is gone in about **5 ms** and a pair of rings in **17 ms**, because their thinnest patch is at the crown and the rim has to run down and round; the page plays those back as 0.5 s and 1.7 s and says which, rather than inventing a gentler way to die.
 
 The chips under the wand are measurements of the current surface — area, waist, gap, thinnest patch — not labels for what the dials were set to.
 
@@ -36,6 +36,7 @@ Measured by `nix build`, in CI, on every push:
 - Two equal rings lose the surface at a separation of **1.35 radii** against the classical **1.3254**. The gap is critical slowing down near the loss of existence, and the test prints both numbers instead of hiding the difference.
 - Drainage closes a balance sheet: film + run-off + what the air took equals what was dipped, to 1e-9.
 - A pinhole of black film is *not* a broken film: an area fraction has to go before a crack can run, so the film survives a thin spot and dies when a patch dries.
+- The hole obeys its own law rather than an animator's: on a sheet of even thickness the front stays within **1.7 lattice cells** of a circle, and on a sheet with a 4× step in thickness it opens **2.1×** wider through the thin half against the **2.00** the square root asks for. Nothing in the code names a direction.
 
 Honest limitations, stated rather than smoothed over:
 

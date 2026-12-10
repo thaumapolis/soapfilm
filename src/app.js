@@ -9,6 +9,7 @@
  */
 import { Scene, hoopRadius, CATENOID_LIMIT, DIP_THICKNESS } from './scene.js';
 import { Painter } from './render.js';
+import { PLAYBACK_SLOWDOWN } from './rupture.js';
 
 const canvas = document.getElementById('view');
 const painter = new Painter(canvas);
@@ -156,7 +157,8 @@ let hintRing = true;
 function popped(why) {
   const m = scene.metrics();
   if (why === 'you') {
-    say('Poked. A film does not tear, it <b>retracts</b>: the hole widens at about eight metres a second, so a sheet this size is gone in roughly four milliseconds. This playback is slowed a hundred times.');
+    const p = scene.pop;
+    say(`Poked &mdash; and the bright edge you can see is the water the sheet has pulled itself into. It runs at the Taylor&ndash;Culick speed, &radic;(&gamma;/&rho;h): <b>${p.speed.toFixed(1)} m/s</b> through this film, faster where the sheet is thinner, so the hole is never round. <b>${Math.round(p.whole * 1000 / PLAYBACK_SLOWDOWN)} ms</b> of real death, played a hundred times slower.`);
     return;
   }
   if (why === 'drained') {
@@ -405,6 +407,8 @@ window.soap = {
   dipThickness: DIP_THICKNESS,
   /** The painted box of the wand, so a check can hold framing to what it can measure. */
   box: () => painter.screenBox(view, scene),
+  /** A scene point in the viewport pixels a tap arrives in, for the same reason. */
+  project: (at) => painter.project(view, at),
   pause() {
     running = false;
   },
